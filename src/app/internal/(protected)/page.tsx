@@ -61,6 +61,12 @@ export default function InternalHubPage() {
                   monogram="Bu"
                   href="/internal/budgets"
                 />
+                <HubTile
+                  title="Onboarding"
+                  description="Set up a client: services, project tools and the workflow plan."
+                  monogram="On"
+                  href="/internal/onboarding"
+                />
               </div>
             </section>
 

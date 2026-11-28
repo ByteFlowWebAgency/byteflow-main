@@ -6,8 +6,9 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | --- | --- | --- |
 | 2 | `ONBOARD-02-RECON.md` | ✅ Complete, with a build caveat (below) |
 | 3 | `ONBOARD-03-DATA-LAYER.md` | ✅ Complete. Migration **not** applied to live; the command is below |
-| 4 | `ONBOARD-04-INTAKE-FLOW.md` | Next |
-| 5–7 | | Not started |
+| 4 | `ONBOARD-04-INTAKE-FLOW.md` | ✅ Complete |
+| 5 | `ONBOARD-05-WORKFLOW-TEMPLATES.md` | Next |
+| 6–7 | | Not started |
 
 On 2026-11-27, Tyrone said to keep going through the phases and to use the recon's recommended defaults where his decisions are still open. Each default taken is recorded in that phase's entry.
 
@@ -220,3 +221,89 @@ The session-pooler URL is the route that worked historically (`da80680:docs/phas
 
 - G.4: backup inclusion, which needs a restore merge rule.
 - The tool→service mapping for SEO-only clients is a guess, marked `TODO(tyrone)` in `tools.ts`.
+
+---
+
+## Phase 4: Intake flow (UI)
+
+- **Date:** 2026-11-27
+- **Commit:** the commit that adds this entry (`git log -1 --format=%h -- src/components/internal-tools/onboarding/OnboardingApp.tsx`).
+
+### What was built
+
+**Routes** (server shells, `force-dynamic`, same shape as `crm/page.tsx`):
+- `/internal/onboarding`: the list.
+- `/internal/onboarding/new`: create. Optional `?client=<org uuid>` preselects the client, like the documents list's `?forOrg`.
+- `/internal/onboarding/[id]`: edit or reopen.
+
+**Hub:** an "Onboarding" tile (monogram `On`) under **Pipeline**, after Budgets.
+
+**UI** (`src/components/internal-tools/onboarding/`):
+- `OnboardingApp` holds the three steps as numbered sections of one form: 01 Client, 02 Services, 03 Tools.
+- `OnboardingListApp`, `ClientSummary` ("what's on file": org fields, contacts, deals), `ModeBadge`, `stores.ts`.
+- `onboarding.module.css`.
+
+**Lib:** `src/lib/onboarding/labels.ts`; `defaults.ts` (`DEFAULT_DELIVERY_WEEKS = 8`).
+
+**How it behaves**
+- **New clients go through the CRM's own path.** That is `useCrm().saveOrganization`, i.e. PUT `/api/crm/organizations` with the CRM's server-side validation. No CRM validation code is duplicated.
+- **After a client is created, a retry reuses it.** If the org was created but the onboarding save then failed, a retry never creates a second org.
+- **One onboarding per client.** Picking an already-onboarded client shows a warning with a link to the existing onboarding and disables Save. The database also enforces this (unique `organization_id`).
+- **Tools are filtered by the registry rule** (`toolsForServices` in `tools.ts`, one place). Tools that are no longer offered after a services change are listed as "removed when you save".
+- **Modes are snapshotted** from the registry on save.
+- **Orphans** (from the phase 3 deletion rule): if the client was deleted in the CRM, the onboarding shows "Client deleted" with an explanation. **Delete onboarding** asks for confirmation through the shared `ConfirmDialog`, then deletes the onboarding with its items and plan (cascade). The CRM client and documents are untouched.
+
+### Deviations from the spec, and why
+
+1. **No header-nav link.**
+   - Adding an eighth `TOOLS` entry widened the shared header from 1268 to 1374 px, so it overflowed at 1280 and 1366 (measured).
+   - Only the hub tile is added, which is what the spec asks for.
+   - The header already overflows at every width from 721 to 1267 px **without** this change: 168 px at 1100, 547 px at 721. That is pre-existing defect **P9** for Tyrone, and fixing it touches the chrome every tool shares.
+2. **The three steps are sections of one page, not separate screens.** That keeps the keyboard flow linear and the save atomic. Every step is still separately labelled, with its own empty state ("Choose the services first").
+3. **Start date and delivery window are not on the intake form.** They are saved as `null` and the default 8 weeks, and arrive with workflow generation in phase 5, where the due dates use them.
+
+### Gate evidence
+
+**Lint, typecheck, build.** Lint ✔ and tsc ✔. `next build --experimental-build-mode=compile` ✔ (see the commit run). A full build is Contentful-blocked as in the baseline.
+
+**Browser run** (scratchpad `qa/phase4-browser.mjs`, system Edge via `playwright-core`, local stack). **43 / 43 checks passed:**
+- **No session:** `/internal/onboarding`, `/new` and `/[id]` all redirect to `/internal/login`.
+- **New-client path, keyboard only:**
+  - Tab reaches the client select; End picks "＋ New client…".
+  - Typed name, website and type; Tab to the service radios, then Space and ArrowRight ×2 to pick **Both**.
+  - Tab and Space ×3 to check **three tools**; Tab to Save, then Enter.
+  - The page lands on `/internal/onboarding/<id>?saved=1` with "Saved.".
+  - **Reload restores** Both and the 3 tools.
+  - Edit (uncheck GitHub, check Paper), re-save and reload: restored.
+  - Every control focused during the walk had a visible label and a visible focus outline. This was checked per focus event.
+- **Existing-client path:**
+  - `?client=` preselects the client; the "on file" summary shows the contact, deal and website.
+  - SEO only offers 4 tools (no Figma, Paper or Framer). With 3 checked, save and reload restore everything.
+  - The org, its contact, its deal and an unrelated org are **deep-equal before and after**. The org count rose by exactly 1, from the keyboard path only.
+- **The new client is a normal CRM record.** Name, website and type are stored as entered. A separate run (`qa/phase4-crm-display.mjs`, 2 / 2) shows it in the **CRM UI**: the organization detail form and the Organizations tab. Stop condition clear.
+- **States:**
+  - loading (`role=status`);
+  - empty, with a Start action;
+  - list API 502, showing the envelope message plus Retry;
+  - detail API 502, showing the message;
+  - unknown id, showing "not found";
+  - save 400, showing the message with the form and unsaved choice kept.
+- **Orphan:** the onboarding is flagged and the list shows "Client deleted". Delete onboarding confirms first; afterwards the API returns 404.
+- **No console errors**, apart from the deliberately simulated 4xx/5xx responses.
+
+**Screenshots.** Rendered at 1440, 1280 and 700 px in dark and light, for the list, new and detail pages: 18 files, plus orphan, hub and CRM-display shots.
+- They are in `docs/onboarding-qa/phase4/`, which is gitignored, kept local and not committed.
+- `data-bf-chrome=light` was present only in the light runs.
+- No horizontal page overflow at any width or theme.
+
+**No hard-coded colours.**
+- `grep -nEi "#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|\b(white|black|…)\b"` over the onboarding CSS, TSX and routes found only `white-space`, a false positive.
+- Every colour declaration in `onboarding.module.css` uses `var(--bf-*)`, or `transparent`/`currentColor`.
+- There are no inline `style` props.
+- **Font sizes** reuse the CRM's px scale: 11, 12, 13, 14, 16, 28 and 34 px. No `--bf-*` font-size token exists, per decision G.3.
+
+### Pre-existing issues seen during QA (not caused or changed here)
+
+- **P9:** the header overflows from 721 to 1267 px (above).
+- **P10:** in light chrome, every internal page logs a React hydration-mismatch error, shown as the dev overlay's "1 Issue". The pre-paint script sets `data-bf-chrome` before hydration. Reproduced on `/internal/crm` and `/internal/budgets`.
+- **P11:** in light chrome, native checkboxes and radios render dark, because the document's `color-scheme` stays `dark`. The CRM's New deal form looks the same (`compare-crm-newdeal-1280-light.png`). The CRM's disabled primary button is nearly invisible in light mode; the onboarding copy uses a token there.
