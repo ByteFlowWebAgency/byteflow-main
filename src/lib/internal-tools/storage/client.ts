@@ -62,6 +62,18 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return envelope.data as T;
 }
 
+/** Cheap document index (no `data` blob) — see /api/documents/summaries. */
+export interface DocumentSummaryRow {
+  id: string;
+  organizationId: string | null;
+  name: string;
+  updatedAt: string;
+}
+
+export function fetchDocumentSummaries(): Promise<DocumentSummaryRow[]> {
+  return request<DocumentSummaryRow[]>('/api/documents/summaries', { cache: 'no-store' });
+}
+
 export function createStore<T extends { id: string }>(
   entity: EntityName,
 ): EntityStore<T> {

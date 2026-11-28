@@ -25,4 +25,7 @@ export interface TemplateItem {
   due: DueRule;
   /** Not real content yet — shown with a "Placeholder" badge until Tyrone fills it in. */
   placeholder: boolean;
+  /** kind "document" only: the Document Builder built-in template it is created from
+   * (id from builtInTemplates.ts) and that template's category, for the record. */
+  document?: { templateId: string; templateName: string; category: string };
 }

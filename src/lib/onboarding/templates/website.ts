@@ -2,8 +2,19 @@
 // items below are deliberately thin and obviously labelled: Tyrone fills in the real SDLC
 // later. Adding an item is a one-entry change: add an object to the array (unique `key`).
 // Order matters — it is the display order within each phase.
+//
+// Document items name the Document Builder built-in they are created from (ONBOARD-06).
+// Closest existing templates (RECON-ONBOARDING.md §Q4.5) — no new templates were written:
+//   Discovery questionnaire  → Meeting Brief (discovery prep: what we know, what to ask)
+//   Requirements document    → Scope Memo (deliverables in / out of scope)
+//   Project plan             → Project Overview (goal, timeline, point of contact)
+//   Meeting schedule/agenda  → Meeting Brief
+//   Delivery timeline        → Thank You / Onboarding Packet (week-by-week + contacts)
+// TODO(tyrone): swap in purpose-built templates once they exist.
 
 import type { TemplateItem } from './types';
+
+const MEETING_BRIEF = { templateId: 'tpl-meeting-brief', templateName: 'Meeting Brief', category: 'Scoping & Delivery' };
 
 export const WEBSITE_PHASES = [
   'Requirement building',
@@ -22,6 +33,7 @@ export const WEBSITE_TEMPLATE: readonly TemplateItem[] = [
     kind: 'document',
     due: { from: 'start', days: 3 },
     placeholder: true,
+    document: MEETING_BRIEF,
   },
   {
     key: 'requirements.document',
@@ -30,6 +42,7 @@ export const WEBSITE_TEMPLATE: readonly TemplateItem[] = [
     kind: 'document',
     due: { from: 'start', days: 7 },
     placeholder: true,
+    document: { templateId: 'tpl-scope-memo', templateName: 'Scope Memo', category: 'Scoping & Delivery' },
   },
 
   // ---- Planning ----
@@ -40,6 +53,7 @@ export const WEBSITE_TEMPLATE: readonly TemplateItem[] = [
     kind: 'document',
     due: { from: 'start', days: 10 },
     placeholder: true,
+    document: { templateId: 'tpl-project-overview', templateName: 'Project Overview', category: 'Scoping & Delivery' },
   },
   {
     key: 'planning.sitemap',
@@ -66,6 +80,7 @@ export const WEBSITE_TEMPLATE: readonly TemplateItem[] = [
     kind: 'document',
     due: { from: 'start', days: 2 },
     placeholder: true,
+    document: MEETING_BRIEF,
   },
   {
     key: 'meetings.check-in-1',
@@ -84,6 +99,11 @@ export const WEBSITE_TEMPLATE: readonly TemplateItem[] = [
     kind: 'document',
     due: { from: 'start', days: 10 },
     placeholder: true,
+    document: {
+      templateId: 'tpl-onboarding',
+      templateName: 'Thank You / Onboarding Packet',
+      category: 'Client-Facing Extras',
+    },
   },
   {
     key: 'delivery.pre-launch-review',

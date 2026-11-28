@@ -16,6 +16,10 @@ import ConfirmDialog from '@/components/internal-tools/ConfirmDialog';
 import DatePicker from '@/components/internal-tools/datepicker/DatePicker';
 import { DEFAULT_DELIVERY_WEEKS } from '@/lib/onboarding/defaults';
 import { reconcileWorkflow } from '@/lib/onboarding/generate';
+import type { PrefillSource } from '@/lib/onboarding/documents';
+import { templateEntryFor } from '@/lib/onboarding/templates';
+import { fetchDocumentSummaries } from '@/lib/internal-tools/storage/client';
+import { docExists } from '@/lib/document-builder/storage';
 import { SERVICE_CHOICES, choiceForServices, type ServiceChoiceId } from '@/lib/onboarding/labels';
 import { getTool, toolsForServices } from '@/lib/onboarding/tools';
 import type { Onboarding, ServiceId, SelectedTool, WorkflowItem } from '@/lib/onboarding/types';
@@ -23,6 +27,7 @@ import ClientSummary from './ClientSummary';
 import ModeBadge from './ModeBadge';
 import { errorMessage, onboardingStore, workflowItemStore } from './stores';
 import WorkflowList, { templateGroups } from './WorkflowList';
+import DocumentAction from './DocumentAction';
 import styles from './onboarding.module.css';
 
 /** This onboarding's workflow items, filtered server-side (never the capped global list). */
@@ -44,10 +49,17 @@ async function syncWorkflow(onboarding: Onboarding, now: string): Promise<Workfl
   const current = await loadItems(onboarding.id);
   const { create, update, remove } = reconcileWorkflow(onboarding, current, now);
   if (create.length + update.length > 0) await workflowItemStore.saveMany([...create, ...update]);
-  for (const item of remove) {
-    const fresh = await workflowItemStore.get(item.id);
-    if (fresh && fresh.status === 'not-started' && !fresh.documentId) {
-      await workflowItemStore.remove(item.id);
+  if (remove.length > 0) {
+    // A document created for an item (document id = item id) counts as progress even if the
+    // item's link was never saved — never delete such an item, or re-adding the service
+    // would create a second document for the same purpose.
+    const documentIds = new Set((await fetchDocumentSummaries()).map((d) => d.id));
+    for (const item of remove) {
+      const fresh = await workflowItemStore.get(item.id);
+      const hasDocument = documentIds.has(item.id) || docExists(item.id);
+      if (fresh && fresh.status === 'not-started' && !fresh.documentId && !hasDocument) {
+        await workflowItemStore.remove(item.id);
+      }
     }
   }
   return loadItems(onboarding.id);
@@ -100,6 +112,24 @@ export default function OnboardingApp({
   /** Status saves in flight in the workflow list — Save waits for them (no stale snapshot). */
   const [statusBusy, setStatusBusy] = useState(0);
   const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
+  /** Ids in the server's document index (no blobs) — "does this item's document exist?". */
+  const [serverDocIds, setServerDocIds] = useState<Set<string>>(new Set());
+  const [docsNonce, setDocsNonce] = useState(0);
+
+  useEffect(() => {
+    if (!onboardingId) return;
+    let cancelled = false;
+    fetchDocumentSummaries()
+      .then((rows) => {
+        if (!cancelled) setServerDocIds(new Set(rows.map((r) => r.id)));
+      })
+      .catch(() => {
+        // Best effort: without the index, DocumentAction falls back to this browser's copy.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [onboardingId, docsNonce]);
 
   useEffect(() => {
     let cancelled = false;
@@ -181,6 +211,16 @@ export default function OnboardingApp({
   const clientName = existing
     ? (crm.data.organizations.find((o) => o.id === existing.organizationId)?.name ?? 'Client deleted')
     : null;
+  // Everything document pre-fill may read — CRM records and the saved onboarding only.
+  const prefillSource: PrefillSource | null = useMemo(() => {
+    if (!existing) return null;
+    const organization = crm.data.organizations.find((o) => o.id === existing.organizationId);
+    if (!organization) return null;
+    return {
+      organization,
+      onboarding: existing,
+    };
+  }, [existing, crm.data.organizations]);
 
   const clientReady =
     isEdit || (clientPick === NEW_CLIENT ? newName.trim().length > 0 : Boolean(pickedOrgId));
@@ -682,11 +722,29 @@ export default function OnboardingApp({
             <WorkflowList
               groups={templateGroups(items)}
               hasStartDate={Boolean(existing.startDate)}
-              disabled={saving}
+              disabled={saving || statusBusy > 0}
               onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
               onItemChange={(next) =>
                 setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
               }
+              renderExtra={(item) => {
+                const entry = templateEntryFor(item.templateKey);
+                if (item.kind !== 'document' || !entry?.document) return null;
+                return (
+                  <DocumentAction
+                    item={item}
+                    template={entry.document}
+                    existsOnServer={serverDocIds.has(item.id)}
+                    source={prefillSource}
+                    disabled={saving || statusBusy > 0}
+                    onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
+                    onLinked={(next) =>
+                      setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
+                    }
+                    onDocumentsChanged={() => setDocsNonce((n) => n + 1)}
+                  />
+                );
+              }}
             />
           </div>
         )}

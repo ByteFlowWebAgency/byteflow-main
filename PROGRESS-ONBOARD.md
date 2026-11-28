@@ -439,3 +439,129 @@ A separate agent ran the real engine against a fake store that behaves like the 
 | Filter API | 8 / 8 |
 | Engine | 31 / 31 |
 | Review | 10 / 10 |
+
+---
+
+## Phase 6: Document generation
+
+- **Date:** 2026-11-27
+- **Commit:** the commit that adds this entry (`git log -1 --format=%h -- src/lib/onboarding/documents.ts`).
+
+### What was built
+
+**`src/lib/onboarding/documents.ts`** creates a Document Builder document without the builder UI, by calling the builder's **own** functions:
+- `getBuiltInTemplate` → `instantiateTemplate` (fresh ids) → `saveDoc` (validation and sanitising, into localStorage) → `pushDocumentToServer` (the shared server copy).
+- That is the same path as the documents list's `createFrom` and Site Audit. **No builder code was forked or edited** (`git diff` on `src/lib/document-builder` and `src/components/internal-tools/document-builder` is empty).
+- It runs in the browser, because the editor reads only localStorage (recon §Q4.3).
+
+**Duplicate-proof by construction.** **The document id is the workflow item id.**
+- Create twice, a second tab, or a retry after a partial failure all land on one document.
+- `ensureItemDocument`:
+  - never overwrites an existing local copy;
+  - pulls an existing server copy instead of recreating it;
+  - never pushes over an existing server copy, which may hold a teammate's newer edits;
+  - restores the server copy only when it is missing.
+- The item stores `documentId` (JSON only, no FK; recon §D.2).
+
+**Template mapping**, recorded in `templates/website.ts` and shown on each item ("Template: … · category"). These are the closest existing built-ins (recon §Q4.5); no templates were added or changed.
+
+| Workflow item | Template | Category |
+| --- | --- | --- |
+| Discovery questionnaire | Meeting Brief (`tpl-meeting-brief`) | Scoping & Delivery |
+| Requirements document | Scope Memo (`tpl-scope-memo`) | Scoping & Delivery |
+| Project plan | Project Overview (`tpl-project-overview`) | Scoping & Delivery |
+| Meeting schedule and agenda | Meeting Brief | Scoping & Delivery |
+| Delivery timeline | Thank You / Onboarding Packet (`tpl-onboarding`) | Client-Facing Extras |
+
+SEO items are tasks, with no document.
+
+**Linkage.** The document gets `organizationId` = the CRM org, which is the existing mechanism (`documents.organization_id`). For an orphaned onboarding whose client was deleted, Create is disabled with a reason, because linking would violate the FK.
+
+**Theme.** No per-client theme exists (recon §Q4.7), so each document uses its template's default theme (`classic`) exactly as existing documents do. No themes were created.
+
+**UI:** a `DocumentAction` on each document item shows "Create document" or "Open document". It shares the Save/status interlock.
+
+**CRM.** A read-only **Documents** list was added to the CRM organization detail (`src/components/crm/OrganizationDocuments.tsx`, plus 2 lines in `OrganizationsView.tsx`). It is fed by the summaries index through a new `fetchDocumentSummaries()` in `storage/client.ts`, and links like the meetings dialog does.
+- **Decision G.2 was taken as option (a).** It is additive: no CRM data or behaviour changes, and loading and error states are handled.
+
+### Pre-fill mapping (every value traces to a record field; nothing invented)
+
+| Document field | Value written | Source field(s) |
+| --- | --- | --- |
+| Document name | `<org name> — <item title>` | `Organization.name`; `WorkflowItem.title` (from the template) |
+| `organizationId` | org id | `Onboarding.organizationId` = `Organization.id` |
+| Cover "Prepared for" (`coverFields.clientName`), every template with a cover | org name | `Organization.name` |
+| Key/value row **Org** (Meeting Brief only) | org name | `Organization.name` |
+| Key/value row **Timeline** (Project Overview only) | `December 1, 2026 → January 26, 2027 (8 weeks)` | `Onboarding.startDate`; `Onboarding.deliveryWeeks` (end = start + weeks × 7). Left as the placeholder when there is no start date. |
+| Table **Deliverable / Included / Notes** (Scope Memo only) | one row per service: `Custom Website · Yes · [Detail]`, `SEO · Yes · [Detail]`. Other cells keep the template's own placeholder. | `Onboarding.services` (labels from `SERVICE_LABELS`) |
+| `themeId` | the template's default (`classic`) | the built-in template; no client theme exists |
+
+**Rules are keyed by template id** (`RULES` in `documents.ts`), never by label alone, so a future template with a similar label is never filled by accident.
+
+**Deliberately left as the template's own `[placeholders]`**, because filling them would be a guess:
+- the cover title, subtitle and date;
+- Goal; Attendees; the Meeting Brief "Date";
+- the week rows; pricing; all rich text and callouts;
+- **every "Point of contact" slot.**
+
+**Contacts are not pre-filled anywhere.** The review (F5) pointed out that on these client-facing documents, "Point of contact" most likely means a **ByteFlow** person, not the client's contact. No chosen template has a slot that unambiguously means "the client's contacts". **Open item for Tyrone:** if a slot should take CRM contacts, it is one rule in `RULES`.
+
+### Gate evidence
+
+**Lint, typecheck, build.** Lint ✔ and tsc ✔. Compile-mode build ✔ (see the commit run).
+
+**Browser run** (scratchpad `qa/phase6-browser.mjs`, Edge, local stack). **34 / 34 passed** after the review fixes; the first run, before the fixes, was 29 / 29. Fixtures: a client with 2 contacts and a won deal naming one as primary, plus one unrelated pre-existing document.
+- The 5 document items show "Create document" and name their template. Non-document items have no button.
+- **Create on Project plan:**
+  - document id = item id, saved in this browser;
+  - on the server, **linked to the client** (`organization_id`);
+  - the item stores `documentId`.
+- **Double-click Create** on Requirements gives **exactly one** document. The client has 2 documents and no duplicates.
+- **Pre-fill, read from the server copy:**
+  - name "`<client> — Project plan`"; cover "Prepared for <client>";
+  - Timeline "December 1, 2026 → January 26, 2027 (8 weeks)";
+  - Point of contact left as `[Name]` (see F5 below);
+  - theme `classic` / `tpl-project-overview`; Goal still `[Outcome]`;
+  - Scope Memo deliverables = Custom Website and SEO, with Notes still `[Detail]`;
+  - Onboarding Packet: cover = client; its ByteFlow point-of-contact table and week rows are still placeholders;
+  - Meeting Brief Org = client, with Attendees and Date still placeholders.
+- **It opens in the builder** with no "not found" and the client name on the cover. **`/internal/documents` lists it.**
+- **CRM:** the organization detail's **Documents** section lists the client's 5 documents.
+- **Delete in the Document Builder** (list page Delete → confirm) removes the server copy. The onboarding item goes back to **"Create document" with no error**. Re-create gives one document with the same id.
+- **Existing documents unchanged:** the pre-existing document is deep-equal before and after, and no other document was created, changed or removed. Templates are unchanged (no builder files in the diff). No uncaught page errors.
+
+**Screenshots** are in `docs/onboarding-qa/phase6/` (gitignored): the workflow with documents, the builder, and the CRM Documents section.
+
+### Adversarial review: findings and what was done
+
+The reviewer ran `prefillDocument` on all 16 built-ins through `validateDocument` (all valid), plus `ensureItemDocument` scenarios with stubbed storage.
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| F1 | **Data loss.** "Open" kept a stale local copy, and the editor's next autosave would overwrite a teammate's newer server edits. | **Fixed.** `ensureLocalCopy` applies the builder's own sync rule for one document: the newer `updatedAt` wins, pulling via `saveDoc` or pushing. It runs before every open. Browser check F1: a teammate's newer server copy is pulled in, and the server still holds it afterwards. |
+| F12 | CRM document links opened "not found" for documents not yet in this browser | **Fixed.** CRM links go through `ensureLocalCopy` too. Browser check F12: a server-only document opens. |
+| F5 / F8 | Client contacts were written into "Point of contact" slots that mean ByteFlow staff | **Fixed:** contacts are no longer pre-filled (above). Flagged for Tyrone. |
+| F7 | Label-only matching could mis-fill a future template, e.g. Case Study's "Timeline" | **Fixed:** rules keyed by template id |
+| F6 | Unknown cells became `""` | **Fixed:** they keep the template's own placeholder |
+| F9 | The unvalidated copy was pushed | **Fixed:** pushes the validated copy that `saveDoc` stored |
+| F3 | Linking a document could clobber a status change made meanwhile | **Fixed.** The item is re-read and only `documentId` is merged. All item writes on the page are serialised: status selects and document buttons are locked while any is in flight. |
+| F4 | Misleading error; an unlinked item could be deleted and the document duplicated later | **Fixed.** The message now says the document exists and the link failed, and to retry. `syncWorkflow`'s pre-delete check also refuses to delete an item whose document exists on the server or locally. |
+| F2 | The failed-push warning promised a sync that may not happen; there is a create race window | **Reworded** to say teammates will see "Create document" until it reaches the server, and to open it again to retry. The two-browsers-same-second create race is an accepted limit: both pushes target the same id, so the result is one document, last writer wins. |
+| F10 | An org deleted after the CRM loaded makes the push fail | Edge case; covered by the honest warning. The stale-org FK issue is pre-existing (P1). |
+| F11 | A stale local copy in another browser can resurrect a deleted document | **Pre-existing builder semantics** (no tombstones, P4). Documented in `ensureLocalCopy`. |
+| F13 | Summaries aren't paginated | Pre-existing; same class as P12 |
+
+**Regression after the fixes:**
+
+| Suite | Result |
+| --- | --- |
+| Phase 4 | 43 / 43 |
+| Phase 5 | 22 / 22 |
+| Review | 10 / 10 |
+| Filter API | 8 / 8 |
+| Phase 6 | 34 / 34 |
+
+### Notes
+
+- **Meetings side effect** (recon Q8.5): linking a document to a client makes that client's meetings show "Ready". That is existing meetings behaviour, triggered here only by an explicit Create click.
+- **Opening on another browser.** A document created in one browser opens in another once that browser pulls it. "Open document" does that automatically by fetching the server copy into the browser first.

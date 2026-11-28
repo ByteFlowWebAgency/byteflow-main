@@ -23,3 +23,14 @@ export const PHASE_ORDER: Record<ServiceId, readonly string[]> = {
 export function templateKeyFor(service: ServiceId, key: string): string {
   return `${service}.${key}`;
 }
+
+const BY_TEMPLATE_KEY = new Map<string, TemplateItem>(
+  (Object.keys(TEMPLATES) as ServiceId[]).flatMap((service) =>
+    TEMPLATES[service].map((t) => [templateKeyFor(service, t.key), t] as const),
+  ),
+);
+
+/** The template entry a stored templateKey came from, if it is still in the template. */
+export function templateEntryFor(templateKey: string): TemplateItem | undefined {
+  return BY_TEMPLATE_KEY.get(templateKey);
+}
