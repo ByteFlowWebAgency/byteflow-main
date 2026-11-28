@@ -10,6 +10,9 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 5 | `ONBOARD-05-WORKFLOW-TEMPLATES.md` | ✅ Complete |
 | 6 | `ONBOARD-06-DOCUMENTS.md` | ✅ Complete |
 | 7 | `ONBOARD-07-PLAN-PREVIEW.md` | ✅ Complete. **Stage 1 is done.** |
+| 9 | `ONBOARD-09-STAGE2-RECON.md` | ✅ Complete (`RECON-STAGE2.md`) |
+
+Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
 On 2026-11-27, Tyrone said to keep going through the phases and to use the recon's recommended defaults where his decisions are still open. Each default taken is recorded in that phase's entry.
 
@@ -749,7 +752,7 @@ Nothing was pushed, deployed, or applied to the live Supabase project.
 **Local QA setup, for reference (not in the repo):**
 - the local Supabase stack, started via `npx supabase@3.4.0`;
 - `supabase/config.toml` restored from `d8bcc92` (gitignored);
-- QA scripts and screenshots in `docs/onboarding-qa/` (gitignored);
+- screenshots in `docs/onboarding-qa/` (gitignored). The QA scripts were left in a temporary session folder; on 2026-11-28 (phase 9, R9) they were copied to `docs/onboarding-qa/scripts/` (gitignored), with import paths fixed;
 - the QA user exists only on the local stack.
 
 ---
@@ -886,3 +889,43 @@ What the suites now cover:
 **Screenshots** are in `docs/onboarding-qa/layout/` and `phase4`–`phase7/` (gitignored).
 
 **Live project:** no schema change was needed. These changes are code only.
+
+---
+
+## Phase 9: Stage 2 recon (read-only)
+
+Deliverable: `RECON-STAGE2.md`. It holds the summary, decisions R1–R10, the data design, the route list and the risks, plus the four working reports verbatim as appendices A–D.
+
+### Tyrone's answers that shaped it (2026-11-28)
+
+- "I like the decisions." S2.1–S2.14 are confirmed.
+- "if we cannot connect to the API for Contentful and the others, let's just make sure there are checklist for the manual stuff I need to complete." This produced:
+  - S2.8, rewritten: no token fallback. If the Contentful app path fails, `import-model` becomes a checklist item.
+  - S2.15, new: every plan step can be done by hand.
+  - `howTo` instructions on every action.
+- "The droplet is live." G.6 is closed.
+- Developer accounts `Tjohnson245` and `tyrone-johnson245`, with a per-client choice of which to invite (S2.10).
+- "The GH app & Contentful app I should be able to choose the email." This became S2.16: the account and email are chosen at registration, and nothing about them goes in code.
+- The sandbox: "sure". Question 3 (the starter content model) wasn't answered, so the suggested placeholder set is used.
+
+### Gate evidence
+
+- **Citations.** Every code claim cites `path:line` and every vendor claim a URL read 2026-11-28, or is marked unverifiable with the reason. See the appendices.
+- **All eight questions are answered.** Q4 names one primitive: the `onboarding_step_locks` insert lock.
+- **Refutation attempts:**
+  - (a) GitHub holds with caveats. "Zero repositories selected" is refuted as worded, which led to R7.
+  - (b) Contentful holds with caveats. Cross-organization install on Free and Lite is unverifiable from docs, so the sandbox decides.
+  - (c) The lock **held** in every race on the local stack: raw Postgres and supabase-js through PostgREST, 10 rounds × 20 each; an expired-lock race; a live lock; 20 separate processes.
+- **Diff check.** `git diff --stat` shows only `RECON-STAGE2.md` and `PROGRESS-ONBOARD.md`.
+- **No vendor API was called.** Only public docs were read.
+  - The deploy check made 4 read-only GETs to the public byteflow.us site to see which stack answers.
+  - The lock test ran on the local stack only, on a throwaway table that was dropped. The repo's `.env` was never read.
+
+### Notes
+
+- **Stage 1 QA scripts.** `PROGRESS-ONBOARD.md` said they were in `docs/onboarding-qa/`, but they were only in a temporary session folder. They're now in `docs/onboarding-qa/scripts/`. The phase 7 engine suite was re-run from there: **all checks passed**.
+- **Deploy facts for later, not acted on:**
+  - the droplet runs `main`'s Docker and Caddy stack, deployed by hand;
+  - this branch is 13 ahead of `main` and 7 behind, with 6 conflicting files;
+  - its compose file must not replace `main`'s on the droplet.
+
