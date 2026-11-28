@@ -25,10 +25,32 @@ import { getTool, toolsForServices } from '@/lib/onboarding/tools';
 import type { Onboarding, ServiceId, SelectedTool, WorkflowItem } from '@/lib/onboarding/types';
 import ClientSummary from './ClientSummary';
 import ModeBadge from './ModeBadge';
-import { errorMessage, onboardingStore, workflowItemStore } from './stores';
-import WorkflowList, { templateGroups } from './WorkflowList';
+import { errorMessage, loadPlan, onboardingStore, savePlan, setupPlanStore, workflowItemStore } from './stores';
+import WorkflowList, { checklistGroups, templateGroups } from './WorkflowList';
+import PlanReview from './PlanReview';
+import { reconcileChecklist, syncPlanWithTools } from '@/lib/onboarding/plan';
+import type { SetupPlan } from '@/lib/onboarding/types';
 import DocumentAction from './DocumentAction';
 import styles from './onboarding.module.css';
+
+/** Template items (phase 5) plus, once a setup plan exists, the plan's checklist items
+ * (phase 7). The two rules never touch each other's items (source 'template' vs 'plan'). */
+function workflowChanges(
+  onboarding: Onboarding,
+  current: WorkflowItem[],
+  now: string,
+  withChecklist: boolean,
+  newId?: () => string,
+) {
+  const t = reconcileWorkflow(onboarding, current, now, newId);
+  if (!withChecklist) return t;
+  const c = reconcileChecklist(onboarding, current, now, newId);
+  return {
+    create: [...t.create, ...c.create],
+    update: [...t.update, ...c.update],
+    remove: [...t.remove, ...c.remove],
+  };
+}
 
 /** This onboarding's workflow items, filtered server-side (never the capped global list). */
 function loadItems(onboardingId: string): Promise<WorkflowItem[]> {
@@ -45,9 +67,14 @@ function loadItems(onboardingId: string): Promise<WorkflowItem[]> {
  * Two tabs editing the SAME item at the same moment remains last-write-wins (whole-row
  * upserts), a known limit of the storage layer.
  */
-async function syncWorkflow(onboarding: Onboarding, now: string): Promise<WorkflowItem[]> {
+async function syncWorkflow(
+  onboarding: Onboarding,
+  now: string,
+  withChecklist: boolean,
+): Promise<WorkflowItem[]> {
   const current = await loadItems(onboarding.id);
-  const { create, update, remove } = reconcileWorkflow(onboarding, current, now);
+  const changes = workflowChanges(onboarding, current, now, withChecklist);
+  const { create, update, remove } = changes;
   if (create.length + update.length > 0) await workflowItemStore.saveMany([...create, ...update]);
   if (remove.length > 0) {
     // A document created for an item (document id = item id) counts as progress even if the
@@ -74,6 +101,7 @@ export default function OnboardingApp({
   initialClientId,
   justSaved = false,
   workflowFailed = false,
+  viewerEmail,
 }: {
   /** Edit mode when set. */
   onboardingId?: string;
@@ -82,6 +110,8 @@ export default function OnboardingApp({
   justSaved?: boolean;
   /** Arrived from a create whose onboarding saved but whose workflow generation failed. */
   workflowFailed?: boolean;
+  /** The signed-in user, named in the plan's audit log for review edits. */
+  viewerEmail?: string;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -112,6 +142,7 @@ export default function OnboardingApp({
   /** Status saves in flight in the workflow list — Save waits for them (no stale snapshot). */
   const [statusBusy, setStatusBusy] = useState(0);
   const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
+  const [plan, setPlan] = useState<SetupPlan | null>(null);
   /** Ids in the server's document index (no blobs) — "does this item's document exist?". */
   const [serverDocIds, setServerDocIds] = useState<Set<string>>(new Set());
   const [docsNonce, setDocsNonce] = useState(0);
@@ -138,9 +169,10 @@ export default function OnboardingApp({
     const load = async () => {
       try {
         if (onboardingId) {
-          const [record, list] = await Promise.all([
+          const [record, list, plans] = await Promise.all([
             onboardingStore.get(onboardingId),
             loadItems(onboardingId),
+            setupPlanStore.listBy('onboardingId', onboardingId),
           ]);
           if (cancelled) return;
           if (!record) {
@@ -154,9 +186,19 @@ export default function OnboardingApp({
           setStartDate(record.startDate ?? '');
           setDeliveryWeeks(String(record.deliveryWeeks));
           setItems(list);
+          // Read-time check: a plan that no longer matches this onboarding's tools (or the
+          // registry) — whatever changed them — is repaired now: rebuilt, returned to draft,
+          // its approval withdrawn and logged. An approval is never shown stale.
+          let loadedPlan = plans[0] ?? null;
+          if (loadedPlan) {
+            const repaired = syncPlanWithTools(loadedPlan, record, new Date().toISOString(), viewerEmail);
+            if (repaired) loadedPlan = await savePlan(repaired);
+          }
+          if (cancelled) return;
+          setPlan(loadedPlan);
           // Dry run of the regeneration rule: anything to do means the stored workflow
           // doesn't match the saved onboarding (a failed or interrupted save).
-          const drift = reconcileWorkflow(record, list, record.updatedAt, () => 'dry-run');
+          const drift = workflowChanges(record, list, record.updatedAt, plans.length > 0, () => 'dry-run');
           const pending = drift.create.length + drift.update.length + drift.remove.length;
           if (pending > 0) {
             setWorkflowNotice(
@@ -182,7 +224,7 @@ export default function OnboardingApp({
     return () => {
       cancelled = true;
     };
-  }, [onboardingId, loadNonce, workflowFailed]);
+  }, [onboardingId, loadNonce, workflowFailed, viewerEmail]);
 
   // ---- derived -----------------------------------------------------------------------
   const services: ServiceId[] = useMemo(
@@ -287,13 +329,24 @@ export default function OnboardingApp({
             createdAt: now,
             updatedAt: now,
           };
+      // The plan is synced from the SERVER's copy (never this tab's, which may be stale) and
+      // written BEFORE the onboarding: if the onboarding save then fails, the approval was
+      // merely withdrawn early (safe), never left standing over changed tools. A plan built
+      // from a different tool selection is rebuilt and returned to draft; an approval is
+      // withdrawn and logged (lib/onboarding/plan.ts syncPlanWithTools).
+      let currentPlan = existing ? await loadPlan(existing.id) : null;
+      if (currentPlan) {
+        const synced = syncPlanWithTools(currentPlan, record, now, viewerEmail);
+        if (synced) currentPlan = await savePlan(synced);
+      }
+      if (existing) setPlan(currentPlan);
       await onboardingStore.save(record);
       if (existing) {
         setExisting(record);
         setSelected(tools.map((t) => t.toolId));
       }
       try {
-        const synced = await syncWorkflow(record, now);
+        const synced = await syncWorkflow(record, now, Boolean(currentPlan));
         setItems(synced);
         setWorkflowNotice(null);
         // Drop one-shot flags (?saved=1, ?workflow=failed) so a reload shows the real state.
@@ -720,7 +773,7 @@ export default function OnboardingApp({
               </p>
             )}
             <WorkflowList
-              groups={templateGroups(items)}
+              groups={[...templateGroups(items), ...checklistGroups(items)]}
               hasStartDate={Boolean(existing.startDate)}
               disabled={saving || statusBusy > 0}
               onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
@@ -746,6 +799,21 @@ export default function OnboardingApp({
                 );
               }}
             />
+            <div className={styles.afterForm}>
+              <PlanReview
+                onboarding={existing}
+                plan={plan}
+                viewerEmail={viewerEmail}
+                disabled={saving || statusBusy > 0}
+                onPlanChange={setPlan}
+                onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
+                onReloadPlan={async () => setPlan(await loadPlan(existing.id))}
+                onPlanCreated={async () => {
+                  // The new plan's manual steps become checklist items in the workflow.
+                  setItems(await syncWorkflow(existing, new Date().toISOString(), true));
+                }}
+              />
+            </div>
           </div>
         )}
       </div>

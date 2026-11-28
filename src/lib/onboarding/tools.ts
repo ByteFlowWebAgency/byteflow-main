@@ -19,6 +19,25 @@ export interface ToolDefinition {
    * supports at least one selected service (toolsForServices below — the one place the
    * rule lives). */
   services: readonly ServiceId[];
+  /** What setting the tool up involves, in order (ONBOARD-07). The setup plan is built
+   * from these — never from text in the UI. See lib/onboarding/plan.ts for how the
+   * onboarding's mode decides which become plan steps and which become checklist items. */
+  planActions: readonly PlanActionDef[];
+}
+
+export interface PlanActionDef {
+  /** Stable within the tool; the step id is `<toolId>.<key>`. */
+  key: string;
+  /** Plain language, e.g. "Create a GitHub repo from the ByteFlow template". */
+  action: string;
+  /** What the action would touch, in plain language. */
+  touches: string;
+  /** Creates an account/paid resource or touches a client-facing system: flagged in the
+   * plan and must be confirmed explicitly before approval. */
+  sensitive: boolean;
+  /** Only a person can do it (sign-ins, accepting invitations): always a checklist item,
+   * whatever the tool's mode. */
+  humanOnly?: boolean;
 }
 
 // TODO(tyrone): confirm which tools make sense for an SEO-only client. Current guess: SEO
@@ -30,6 +49,10 @@ export const TOOL_REGISTRY = [
     mode: 'automated',
     note: 'Create the client repository from the ByteFlow template and grant team access.',
     services: ['website', 'seo'],
+    planActions: [
+      { key: 'create-repo', action: 'Create a GitHub repo for the client from the ByteFlow template', touches: "ByteFlow's GitHub organization: one new private repository", sensitive: false },
+      { key: 'grant-access', action: 'Give the ByteFlow team access to the new repo', touches: "Repository permissions in ByteFlow's GitHub organization", sensitive: false },
+    ],
   },
   {
     id: 'contentful',
@@ -37,6 +60,10 @@ export const TOOL_REGISTRY = [
     mode: 'automated',
     note: 'Create the client space and environment, and import the ByteFlow content model.',
     services: ['website', 'seo'],
+    planActions: [
+      { key: 'create-space', action: 'Create a Contentful space for the client', touches: "ByteFlow's Contentful organization: one new space (may count against the plan's space limit)", sensitive: true },
+      { key: 'import-model', action: 'Import the ByteFlow content model into the new space', touches: "The new space's content types", sensitive: false },
+    ],
   },
   {
     id: 'figma',
@@ -44,6 +71,10 @@ export const TOOL_REGISTRY = [
     mode: 'assisted',
     note: 'Create the design file from the ByteFlow template; inviting the client is a checklist step.',
     services: ['website'],
+    planActions: [
+      { key: 'create-file', action: "Create the client's design file from the ByteFlow template", touches: "ByteFlow's Figma team: one new file", sensitive: false },
+      { key: 'invite-client', action: 'Invite the client to the design file', touches: "The client's inbox (a Figma invitation they must accept)", sensitive: true, humanOnly: true },
+    ],
   },
   {
     id: 'claude-code',
@@ -51,6 +82,10 @@ export const TOOL_REGISTRY = [
     mode: 'assisted',
     note: 'Add the repo briefing files (CLAUDE.md and specs); each developer signs in on their own machine.',
     services: ['website', 'seo'],
+    planActions: [
+      { key: 'briefing-files', action: 'Add the briefing files (CLAUDE.md and the specs) to the client repo', touches: 'The client repo: one commit', sensitive: false },
+      { key: 'developer-sign-in', action: 'Each developer signs in to Claude Code on their own machine', touches: 'Developer machines', sensitive: false, humanOnly: true },
+    ],
   },
   {
     id: 'vscode',
@@ -58,6 +93,9 @@ export const TOOL_REGISTRY = [
     mode: 'manual',
     note: 'Checklist: workspace settings and recommended extensions on each developer machine.',
     services: ['website', 'seo'],
+    planActions: [
+      { key: 'workspace-setup', action: 'Set up workspace settings and recommended extensions on each developer machine', touches: 'Developer machines', sensitive: false },
+    ],
   },
   {
     id: 'paper',
@@ -65,6 +103,9 @@ export const TOOL_REGISTRY = [
     mode: 'manual',
     note: 'Checklist: create the Paper file for the client and share it with the team.',
     services: ['website'],
+    planActions: [
+      { key: 'create-file', action: 'Create the Paper file for the client and share it with the team', touches: "ByteFlow's Paper workspace", sensitive: false },
+    ],
   },
   {
     id: 'framer',
@@ -72,6 +113,9 @@ export const TOOL_REGISTRY = [
     mode: 'manual',
     note: 'Checklist: create the Framer project and invite collaborators.',
     services: ['website'],
+    planActions: [
+      { key: 'create-project', action: 'Create the Framer project and invite collaborators', touches: "ByteFlow's Framer workspace; collaborators' inboxes", sensitive: false },
+    ],
   },
 ] as const satisfies readonly ToolDefinition[];
 

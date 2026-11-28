@@ -8,6 +8,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { formatDisplayDate } from '@/lib/internal-tools/format';
 import { ITEM_KIND_LABELS, ITEM_STATUS_LABELS, SERVICE_LABELS } from '@/lib/onboarding/labels';
 import { PHASE_ORDER, TEMPLATES, templateKeyFor } from '@/lib/onboarding/templates';
+import { checklistOrder } from '@/lib/onboarding/plan';
 import {
   SERVICE_IDS,
   WORKFLOW_ITEM_STATUSES,
@@ -74,6 +75,24 @@ export function templateGroups(items: WorkflowItem[]): WorkflowGroup[] {
     });
   }
   return groups.filter((g) => g.items.length > 0);
+}
+
+/** The setup plan's manual steps (source 'plan', phase 7), as one checklist group. */
+export function checklistGroups(items: WorkflowItem[]): WorkflowGroup[] {
+  // Registry order (tool, then action) — not the database's order.
+  const checklist = items
+    .filter((i) => i.source === 'plan')
+    .sort((a, b) => checklistOrder(a.templateKey) - checklistOrder(b.templateKey));
+  if (checklist.length === 0) return [];
+  return [
+    {
+      id: 'checklist',
+      title: 'Tool setup checklist',
+      hint: 'Manual steps from the setup plan — the app does not do these.',
+      items: checklist,
+      phaseOrder: [],
+    },
+  ];
 }
 
 function ItemRow({

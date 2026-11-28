@@ -7,8 +7,9 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 2 | `ONBOARD-02-RECON.md` | ✅ Complete, with a build caveat (below) |
 | 3 | `ONBOARD-03-DATA-LAYER.md` | ✅ Complete. Migration **not** applied to live; the command is below |
 | 4 | `ONBOARD-04-INTAKE-FLOW.md` | ✅ Complete |
-| 5 | `ONBOARD-05-WORKFLOW-TEMPLATES.md` | Next |
-| 6–7 | | Not started |
+| 5 | `ONBOARD-05-WORKFLOW-TEMPLATES.md` | ✅ Complete |
+| 6 | `ONBOARD-06-DOCUMENTS.md` | ✅ Complete |
+| 7 | `ONBOARD-07-PLAN-PREVIEW.md` | ✅ Complete. **Stage 1 is done.** |
 
 On 2026-11-27, Tyrone said to keep going through the phases and to use the recon's recommended defaults where his decisions are still open. Each default taken is recorded in that phase's entry.
 
@@ -565,3 +566,188 @@ The reviewer ran `prefillDocument` on all 16 built-ins through `validateDocument
 
 - **Meetings side effect** (recon Q8.5): linking a document to a client makes that client's meetings show "Ready". That is existing meetings behaviour, triggered here only by an explicit Create click.
 - **Opening on another browser.** A document created in one browser opens in another once that browser pulls it. "Open document" does that automatically by fetching the server copy into the browser first.
+
+---
+
+## Phase 7: Plan preview (dry run)
+
+- **Date:** 2026-11-27
+- **Commit:** the commit that adds this entry (`git log -1 --format=%h -- src/lib/onboarding/plan.ts`).
+
+### What was built
+
+**Registry** (`src/lib/onboarding/tools.ts`):
+- Every tool has **`planActions`**: a plain-language action; what it touches; `sensitive` (creates an account or paid resource, or touches a client-facing system); and `humanOnly` (only a person can do it).
+- The plan is built **only** from these, never from UI text.
+
+**Plan builder** (`src/lib/onboarding/plan.ts`, pure and deterministic). It uses the **mode snapshotted in the onboarding**:
+- manual tool → every action is a checklist item;
+- `humanOnly` action (the manual part of an assisted tool) → checklist item;
+- otherwise → a plan step.
+
+Steps are ordered by tool and then by registry action order. **The same onboarding record always produces the same plan.**
+
+**Checklist items** become workflow items with `source: 'plan'`, under "Tool setup checklist":
+- `reconcileChecklist` follows the same rule as templates: create missing, delete untouched, keep items with progress;
+- it never touches template items.
+
+**Review screen** (`PlanReview.tsx`):
+- Shows the full plan: tool, mode badge, action, "Touches: …".
+- Steps can be **removed** or **skipped**, and nothing else.
+- Sensitive steps carry a **"Needs confirmation"** badge and an **"I confirm this step"** checkbox. Approve stays disabled, with the reasons listed, until every flagged step that isn't skipped is confirmed.
+- The plan's checklist items are listed.
+- An ordered **audit log** with timestamps and actors sits under the plan.
+
+**Approval** (`POST /api/onboarding/plan-approval`, a bespoke route that gates itself):
+- re-checks the plan against the onboarding's current tools **and the registry**;
+- stamps the approver from the **session** and the time from the server;
+- **stores the plan and does nothing else.**
+- The `STAGE 2 ATTACH POINT` comment in the route marks where the executor will attach; there is no code there.
+
+**Invalidation.** `syncPlanWithTools` runs on **every save, using the server's copy of the plan**, and on **every page load**. If the plan no longer matches the onboarding's tools, or what a tool's setup involves (the registry hash in `basedOn`):
+- the plan is rebuilt and returned to draft;
+- any approval is withdrawn and logged as `invalidated`;
+- a clear message is shown.
+
+**`isApprovalValid(plan, onboarding)`** is exported. **Stage 2 must use it, not `status`.**
+
+### Gate evidence
+
+**Lint, typecheck, build.** Lint ✔ and tsc ✔. `next build --experimental-build-mode=compile` ✔ (see the commit run).
+
+**No third-party calls (search):**
+
+```
+$ grep -rniE "fetch\(|axios|XMLHttpRequest|https?://|api\.github|github\.com|octokit|contentful|api\.figma|figma\.com|anthropic|claude\.ai|api\.claude|WebSocket|EventSource|sendBeacon" \
+    src/lib/onboarding src/components/internal-tools/onboarding src/app/api/onboarding "src/app/internal/(protected)/onboarding"
+src/lib/onboarding/tools.ts:58/59/64   (data: the tool name "Contentful" and its plan-action text)
+src/lib/onboarding/types.ts:11         (a comment)
+src/components/internal-tools/onboarding/OnboardingApp.tsx   placeholder="https://"   (a URL input placeholder)
+src/app/api/onboarding/plan-approval/route.ts:10   (a comment saying no third-party calls)
+```
+
+Every import in the onboarding code is internal (`@/lib/…`, `@/components/…`, relative), `next/*` or `react`. There is **no HTTP client and no SDK** (no octokit, contentful, figma or anthropic). The only network path is same-origin `/api/*`, through `storage/client.ts` and the builder's `sync.ts`.
+
+**Plan for GitHub + Contentful + Figma + Paper** (engine `qa/phase7-engine.ts`; browser `qa/phase7-browser.mjs`).
+
+| Kind | Items |
+| --- | --- |
+| Steps | `github.create-repo`, `github.grant-access` (Automated); `contentful.create-space` (Automated, **flagged**); `contentful.import-model` (Automated); `figma.create-file` (Assisted) |
+| Checklist | `plan.figma.invite-client` (the human-only part of assisted Figma); **`plan.paper.create-file`** |
+
+**Paper is a checklist item and never a plan step.** Every step's mode matches the registry.
+
+**Remove, approve, then change tools:**
+- The "Give the ByteFlow team access" step was removed.
+- The content-model step was skipped.
+- The flagged Contentful-space step was explicitly confirmed, then the plan approved. The stored record: `approved`, `approvedBy` = the session user, a server timestamp, and 4 steps with 1 skipped.
+- Then Framer was checked and saved. The plan went **back to draft**, with the approver and timestamp cleared, `invalidated` logged, and the message "the approval was withdrawn and the plan was rebuilt" shown.
+
+**Audit log.** After the reload it shows `Plan created → Edited (Removed step…) → Edited (Skipped step…) → Approved → Approval withdrawn`, with timestamps present and non-decreasing.
+
+**Approve with outbound network blocked:**
+- **Server side.** The dev server ran with `NODE_OPTIONS=--require qa/block-outbound.cjs`, which makes every non-loopback TCP connection fail and logs it. Between the `MARK before-approve` and `MARK after-approve` lines in the log: **0 blocked attempts**. The approve request returned 200.
+- **Browser side.** All non-localhost requests were aborted and recorded: **0** during approval, and 0 in the whole run.
+- **What the blocker did catch** (93 to 345 attempts per run, **none from onboarding code**): `registry.npmjs.org` (npx), `fonts.googleapis.com` (`next/font` in dev) and `cdn.contentful.com` (the layout's pre-existing `getServiceOptions`).
+
+**Reload** restores the plan, its status and the log: both the Approved state and the later Draft + withdrawn state, with all 5 events.
+
+**Browser gate result: 30 / 30**, re-run after the review fixes.
+
+### Adversarial review: findings and what was done
+
+The reviewer ran the real `plan.ts`, `generate.ts` and `validate.ts`. **Claims 1 (approval has no side effects) and 5 (checklist rules) held.** The rest was fixed and verified (`qa/phase7-guards.ts`, **19 / 19** through the real routes; engine **41 / 41**).
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| B4 | The approval route trusted stored step fields: a step made non-sensitive, or an injected step, could be approved | `approvePlan` requires every stored step to **equal the registry's** (only `skipped` may differ), so sensitivity is always the registry's. Verified: a tampered plan returns 400 "steps don't match the tool registry". |
+| B5 | Generic `PUT /api/crm/setup_plans` could forge an approval, and DELETE removed the audit log | Guard in the shared handler (`planWriteProblem`). A generic write can't carry `approved`/`approvedBy`/`approvedAt`. A bulk POST is refused, and a direct DELETE is refused (a plan goes with its onboarding, by cascade). |
+| B6 / B1 | A stale tab could overwrite a newer plan, erasing an approval from the log | The **audit log is append-only**: a write whose log doesn't extend the stored log returns 400 "changed since it was loaded", and the panel reloads the stored plan. Save **re-reads the plan from the server** before syncing. |
+| B2 / B3 | An approval could survive a tools change: wrong write order, or a direct API write to the onboarding | The invalidated plan is written **before** the onboarding, so a failure only withdraws the approval early. **Every page load repairs** a plan that no longer matches. `isApprovalValid` is provided for stage 2. Verified: a bypass write left the DB "approved"; the next page load set it to draft, logged `invalidated` and showed the message. |
+| R3 | The fingerprint ignored registry changes | `basedOn` includes a hash of each selected tool's `planActions`. A deploy that changes them withdraws stale approvals (verified in the engine). |
+| R2 | Log timestamps and actors came from the browser | The server **stamps every log entry a write adds** with the session user and server time, and the log is kept monotonic. Verified: a browser-sent actor and a 2020 time were replaced. |
+| R1 | Same-tab races (Approve or Build vs Save) | Plan actions join the page's write interlock: Save is disabled while one is in flight, and the plan panel is disabled while saving. |
+| Nits | Checklist order; a failed `onPlanCreated` stranding the panel; confirmations carried over a rebuild | Checklist sorted by registry order. The plan is shown before its checklist syncs. Confirmations reset on rebuild or status change. Left: kept checklist items for a removed tool aren't flagged. |
+
+**Known limit.** Review edits and invalidation still go through the generic store route with the server-side guard. A plan-edit route that applies remove/skip on the server would remove the remaining client involvement. Not needed for stage 1.
+
+### What this changes for earlier phases
+
+**The `setup_plans` round trip has a new contract** under the write guard:
+- **Read-back:** the log entries a write adds are server-stamped, so a read returns the session user and server time, not what the browser sent.
+- **Updates:** they must **extend** the stored log.
+- **Delete:** a direct DELETE returns 400; a plan is deleted **with its onboarding** (cascade).
+
+The phase 3 gate script was updated to assert this. It now passes **68 / 68**: the 67 before, with the plan's checks rewritten, plus the cascade check.
+
+### Full regression after the phase 7 fixes (normal dev server, local stack)
+
+| Suite | Result |
+| --- | --- |
+| Phase 3 API | 68 / 68 |
+| Phase 4 browser | 43 / 43 |
+| Phase 5 browser | 22 / 22 |
+| Phase 5 review | 10 / 10 |
+| Filter API | 8 / 8 |
+| Phase 6 browser | 34 / 34 |
+| Phase 7 guards | 19 / 19 |
+| Phase 5 engine | 31 / 31 |
+| Phase 7 engine | 41 / 41 |
+| Phase 7 browser (network blocked) | 30 / 30 |
+
+### Stop conditions
+
+None triggered:
+- **No third-party token** is needed or stored.
+- **The plan is deterministic** from the onboarding record (tools plus snapshotted modes) and the registry. A registry change is detected explicitly through `basedOn`.
+
+---
+
+## Stage 1 complete: hand-off for Tyrone
+
+**Commits on `feat/onboarding-app`:**
+
+| Phase | Commit |
+| --- | --- |
+| 2 Recon | `918bcd0` |
+| 3 Data layer | `0d5e38a` |
+| 4 Intake UI | `a85fe5b` |
+| 5 Workflow | `5b25942` |
+| 6 Documents | `ffe0f1a` |
+| 7 Plan | (this commit) |
+
+Nothing was pushed, deployed, or applied to the live Supabase project.
+
+**What he needs to do by hand**
+1. **Apply the migration to live** when ready. Run the commands in the phase 3 entry: `migration list` first, then `db push --dry-run`, then `db push`.
+2. **CI never runs on `dev`** (P6). Make sure the migration is applied **before** this code reaches a deployed environment, or every onboarding route returns 502.
+3. **Confirm or change these defaults:**
+   - **G.1:** no cascade from CRM client to onboarding.
+   - **G.2(a):** a read-only Documents list in the CRM.
+   - **G.3:** the token reading.
+   - **G.4:** backup excluded for now; it needs a restore rule for the unique keys.
+   - **G.7:** `supabase/migrations` only.
+   - The SEO tool mapping (`TODO(tyrone)` in `tools.ts`).
+   - The template-to-document mapping (`website.ts`).
+   - **Contacts are not pre-filled** (phase 6 F5).
+   - **Tool modes and plan actions** are guesses to confirm against real API coverage before stage 2.
+4. **Fill in the placeholders.** The real SDLC phases and items go in `templates/website.ts`; the SEO flow goes in `templates/seo.ts`.
+5. **Pre-existing issues found along the way** (not fixed; out of scope):
+   - P1: stale org id makes documents unsyncable.
+   - P2: sync timestamp comparison.
+   - P3: backup skips documents.
+   - P4: no delete tombstones.
+   - P5: `.env` was not ignored; **fixed in phase 3**.
+   - P6: no CI on `dev`.
+   - P7: light-mode focus-ring contrast.
+   - P8: a legacy seed password in git history.
+   - P9: header overflow at 721–1267 px.
+   - P10: light-mode hydration error.
+   - P11: dark native checkboxes in light mode.
+   - P12: unfiltered lists capped at 1000 rows.
+
+**Local QA setup, for reference (not in the repo):**
+- the local Supabase stack, started via `npx supabase@3.4.0`;
+- `supabase/config.toml` restored from `d8bcc92` (gitignored);
+- QA scripts and screenshots in `docs/onboarding-qa/` (gitignored);
+- the QA user exists only on the local stack.

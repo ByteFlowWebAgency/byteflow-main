@@ -16,6 +16,8 @@ import {
   UpstreamError,
 } from './server';
 import { validateEntity } from './validate';
+import { planWriteProblem, stampNewLogEntries } from '@/lib/onboarding/plan';
+import type { SetupPlan } from '@/lib/onboarding/types';
 import { LIST_FILTERS, type EntityName, type StorageErrorCode } from './types';
 
 function fail(status: number, code: StorageErrorCode, message: string) {
@@ -108,7 +110,18 @@ export async function handleSave(request: NextRequest, entity: EntityName) {
   const problem = validateEntity(entity, payload);
   if (problem) return fail(400, 'VALIDATION', `${entity}: ${problem}`);
   try {
-    await saveEntity(entity, payload as Record<string, unknown>);
+    let record = payload as Record<string, unknown>;
+    if (entity === 'setup_plans') {
+      // The one entity with a write rule beyond shape: approval only via its own route,
+      // append-only audit log, log entries stamped server-side (lib/onboarding/plan.ts).
+      const incoming = payload as unknown as SetupPlan;
+      const stored = (await getEntity('setup_plans', incoming.id)) as unknown as SetupPlan | null;
+      const planProblem = planWriteProblem(stored, incoming);
+      if (planProblem) return fail(400, 'VALIDATION', `setup_plans: ${planProblem}`);
+      const user = await getCurrentInternalUser();
+      record = stampNewLogEntries(stored, incoming, user?.email ?? user?.id ?? 'unknown', new Date().toISOString()) as unknown as Record<string, unknown>;
+    }
+    await saveEntity(entity, record);
     return ok(null);
   } catch (error) {
     return upstream(error);
@@ -126,6 +139,10 @@ export async function handleSaveMany(request: NextRequest, entity: EntityName) {
   }
   if (!Array.isArray(payload)) {
     return fail(400, 'VALIDATION', 'Request body must be an array of records.');
+  }
+  if (entity === 'setup_plans') {
+    // Bulk writes would bypass the per-plan write rule in handleSave.
+    return fail(400, 'VALIDATION', 'setup_plans: save one plan at a time.');
   }
   for (let i = 0; i < payload.length; i++) {
     const problem = validateEntity(entity, payload[i]);
@@ -146,6 +163,10 @@ export async function handleRemove(
 ) {
   const denied = await gate();
   if (denied) return denied;
+  if (entity === 'setup_plans') {
+    // A plan and its audit log go only with their onboarding (DB cascade).
+    return fail(400, 'VALIDATION', 'setup_plans: a setup plan is deleted with its onboarding.');
+  }
   try {
     await removeEntity(entity, id);
     return ok(null);

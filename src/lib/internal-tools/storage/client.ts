@@ -74,6 +74,17 @@ export function fetchDocumentSummaries(): Promise<DocumentSummaryRow[]> {
   return request<DocumentSummaryRow[]>('/api/documents/summaries', { cache: 'no-store' });
 }
 
+/**
+ * Approve an onboarding's setup plan (STORE ONLY — /api/onboarding/plan-approval stamps the
+ * approver from the session and executes nothing). Returns the approved plan.
+ */
+export function approveSetupPlan<T>(onboardingId: string, confirmedSensitive: string[]): Promise<T> {
+  return request<T>('/api/onboarding/plan-approval', {
+    method: 'POST',
+    body: JSON.stringify({ onboardingId, confirmedSensitive }),
+  });
+}
+
 export function createStore<T extends { id: string }>(
   entity: EntityName,
 ): EntityStore<T> {

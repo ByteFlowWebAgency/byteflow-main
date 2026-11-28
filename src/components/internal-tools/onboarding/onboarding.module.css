@@ -741,3 +741,57 @@
 .spacedBottom {
   margin-bottom: 12px;
 }
+
+/* ---- setup plan (phase 7) ---------------------------------------------------------- */
+
+.planStep {
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+}
+
+.checkInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+  cursor: pointer;
+}
+
+.checkInline input {
+  accent-color: var(--bf-color-accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.checkInline input:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.auditLog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.auditLog li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.auditLog time {
+  font-family: var(--bf-font-mono);
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.auditLog strong {
+  color: var(--bf-color-fg);
+  font-weight: 600;
+}
