@@ -10,8 +10,14 @@ export type EntityName =
   | 'activities'
   | 'meetings'
   | 'documents'
-  | 'budgets';
+  | 'budgets'
+  | 'onboardings'
+  | 'workflow_items'
+  | 'setup_plans';
 
+// Entities served by /api/crm/[entity]. Not everything here is strictly "CRM" (meetings,
+// documents and the onboarding entities hang off a CRM organization) — this list only
+// opens the route; CrmProvider loads its own four entities explicitly.
 export const CRM_ENTITIES = [
   'organizations',
   'contacts',
@@ -19,6 +25,9 @@ export const CRM_ENTITIES = [
   'activities',
   'meetings',
   'documents',
+  'onboardings',
+  'workflow_items',
+  'setup_plans',
 ] as const satisfies readonly EntityName[];
 
 export type CrmEntityName = (typeof CRM_ENTITIES)[number];

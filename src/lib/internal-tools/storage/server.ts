@@ -102,6 +102,23 @@ const extractColumns: Record<EntityName, (e: Row) => Row> = {
     kind: e.kind,
     period: stringOrNull(e.period),
   }),
+  // Client onboarding (supabase/migrations/*_onboarding.sql). organization_id is unique
+  // (one onboarding per client); (onboarding_id, template_key) is unique so regenerating
+  // workflow items can never duplicate them. A linked documentId stays JSON-only.
+  onboardings: (e) => ({
+    organization_id: uuidOrNull(e.organizationId),
+    status: e.status,
+  }),
+  workflow_items: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    template_key: e.templateKey,
+    status: e.status,
+    due_date: stringOrNull(e.dueDate),
+  }),
+  setup_plans: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    status: e.status,
+  }),
 };
 
 function toRow(entity: EntityName, payload: Row): Row {

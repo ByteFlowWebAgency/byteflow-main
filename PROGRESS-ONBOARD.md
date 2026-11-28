@@ -5,8 +5,11 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | Phase | Spec | Status |
 | --- | --- | --- |
 | 2 | `ONBOARD-02-RECON.md` | ✅ Complete, with a build caveat (below) |
-| 3 | `ONBOARD-03-DATA-LAYER.md` | ⏸ Next. Blocked on Tyrone's decisions G.1, G.5, G.7, G.8 in `RECON-ONBOARDING.md` |
-| 4–7 | | Not started |
+| 3 | `ONBOARD-03-DATA-LAYER.md` | ✅ Complete. Migration **not** applied to live; the command is below |
+| 4 | `ONBOARD-04-INTAKE-FLOW.md` | Next |
+| 5–7 | | Not started |
+
+On 2026-11-27, Tyrone said to keep going through the phases and to use the recon's recommended defaults where his decisions are still open. Each default taken is recorded in that phase's entry.
 
 ---
 
@@ -97,3 +100,123 @@ The full list, with context, is in `RECON-ONBOARDING.md` §G.
 ```
 
 The untracked `.env` was deliberately **not** staged.
+
+---
+
+## Phase 3: Data layer
+
+- **Date:** 2026-11-27
+- **Branch:** `feat/onboarding-app`
+- **Commit:** the commit that adds this entry (`git log -1 --format=%h -- supabase/migrations/20261128001000_onboarding.sql`).
+
+### What changed
+
+| File | Change |
+| --- | --- |
+| `src/lib/internal-tools/storage/types.ts` | `onboardings`, `workflow_items`, `setup_plans` added to `EntityName` and `CRM_ENTITIES`, so they are served by the existing gated `/api/crm/[entity]` routes. No route files and no `client.ts` change. |
+| `src/lib/internal-tools/storage/server.ts` | Three `extractColumns` entries. |
+| `src/lib/internal-tools/storage/validate.ts` | Three validators: structural checks plus enum checks, following the meetings/budgets precedent. Includes a strict real-calendar-date check for `startDate` and `dueDate`. |
+| `src/lib/onboarding/types.ts` | New: the domain model. |
+| `src/lib/onboarding/tools.ts` | New: the static registry. `ToolId` is derived from it, so adding a tool is one entry. The service filter rule (`toolsForServices`) lives here too. |
+| `supabase/migrations/20261128001000_onboarding.sql` | New: 3 tables, idempotent, RLS on with **zero** policies, and the grant/revoke block. |
+| `.gitignore` | Now ignores `.env`, which holds real Supabase keys locally (Tyrone's request). |
+
+### Decisions taken on Tyrone's "keep going" instruction
+
+**G.1, deleting a client.** I went with **no FK from `onboardings.organization_id` to `organizations`**. That is the recon's fallback, not its cascade recommendation.
+- An adversarial review of the cascade showed the CRM's delete confirmation would tell Tyrone "Nothing references this organization" or "the records themselves survive" (`OrganizationsView.tsx:427-434`) while silently deleting the onboarding, its workflow progress and its plan's approval log.
+- That breaks the CRM's never-cascade rule (`references.ts:1-3`), which Tyrone has not approved breaking.
+
+**What happens when a CRM client is deleted** (precise, and verified by the gate script):
+- The onboarding, its workflow items and its plan **stay**.
+- The onboarding can still be saved; there is no stale-FK trap.
+- The onboarding screens show it as "client deleted" and offer an explicit, confirmed delete.
+- Restoring the organization with the same id re-links it.
+- `workflow_items` and `setup_plans` **do** cascade from `onboardings` (`on delete cascade`). Deleting an onboarding removes its items and plan.
+- Switching to the cascade later means one migration plus a CRM confirm-dialog change.
+
+**G.4, backup.** The new entities are **not** added to the one-click backup yet.
+- The reviewer found that restore would fail partway on the new unique keys (`organization_id`, and the pair `(onboarding_id, template_key)`) if an onboarding had been recreated since the backup.
+- That needs a restore-side merge rule first. Still open.
+
+**G.5, dev database.** I used a local Supabase stack:
+- Docker Desktop, plus `npx --yes supabase@3.4.0 start -x studio,realtime,storage-api,imgproxy,mailpit,edge-runtime,logflare,vector,postgres-meta,supavisor`.
+- `supabase/config.toml` (gitignored) was restored from `d8bcc92:supabase/config.toml`.
+- The Supabase CLI was not added to `package.json`.
+- The app ran against the stack through process env overrides, which take precedence over `.env`. **Tyrone's live project was never contacted.**
+- Proof: the QA user `onboarding-qa@byteflowsolutions.com` exists only in local `auth.users`.
+
+**G.7, migrations folder.** The migration is in `supabase/migrations/` only.
+
+### Gate evidence
+
+**Lint, typecheck, build**
+- `npm run lint` ✔ and `npx tsc --noEmit` ✔. Both were run on the phase-3-only tree, with the phase 4 files stashed.
+- `npx next build --experimental-build-mode=compile` ✔ (exit 0): every route compiles.
+- A full `npm run build` still stops at Contentful page-data collection because there are no Contentful credentials locally. That is the same baseline as phase 2. CI is the authority.
+
+**Database round trip**
+- The scratchpad script `qa/phase3-gate.mjs` signed in through the app's own `/api/internal-signup` and `/api/internal-login` against the local stack.
+- **67 / 67 checks passed:**
+  - create, read-back (deep equal), update, list and delete for all three entities;
+  - unique `organization_id` and unique `(onboarding_id, template_key)` refuse duplicates;
+  - deleting an org keeps the onboarding, items and plan, and the onboarding still saves;
+  - deleting an onboarding cascades its items and plan;
+  - restoring an org re-links it.
+
+**401 with no session.** GET list, GET one, PUT and DELETE on each new route all return 401.
+
+**Anon key refused.** Direct PostgREST calls with the local anon key, read and write on each table, all return HTTP 401 with:
+```
+{"code":"42501",…,"message":"permission denied for table onboardings"}   (same for workflow_items, setup_plans)
+```
+The service-role control returns `[] HTTP200`. In addition:
+- `pg_tables.rowsecurity = t` on all three tables;
+- `pg_policies` has **0** rows;
+- `information_schema.role_table_grants` has no anon/authenticated rows;
+- `service_role` has every privilege.
+
+**Validation.** Every malformed payload returns **400 `VALIDATION`**, never 500:
+- 5 for onboardings, 4 for workflow items, 3 for plans;
+- a non-JSON body;
+- 4 impossible dates (`2026-02-30`, `2026-02-29`, `2026-04-31`, `0000-01-01`).
+
+**Existing behaviour unchanged.** In the same run:
+- organizations, contacts and deals passed the full round trip; activities passed create;
+- documents passed the round trip, and summaries still show the org link;
+- budgets passed create, read and delete;
+- GETs without a session on organizations and budgets return 401.
+
+**Diff gate.** `git diff -- src/middleware.ts` is empty. There is no `NEXT_PUBLIC_SUPABASE_*` anywhere in the diff or `src/`.
+
+**Idempotency.** Re-applying the migration on the populated database gives only "already exists, skipping" notices, with no errors.
+
+### Adversarial review: findings and what was done
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| 1 | Cascade plus a misleading CRM confirmation | Fixed by switching to no FK (G.1 above) |
+| 2 | New entities aren't in backup | Left open (G.4) |
+| 3 | Restore would conflict with the unique secondary keys | Recorded; blocks G.4 |
+| 4 | The registry helpers widened `ToolId` to `string`, forcing a cast | Fixed: `RegisteredTool` type, cast removed |
+| 5 | Impossible calendar dates got a 502 | Fixed for the onboarding fields. `deals.nextStepDue` has the same pre-existing hole, which I left alone |
+| 6 | Minor validator vs type nits (null vs undefined) | No column impact; left |
+
+### To apply to the live project (Tyrone only; not run)
+
+```bash
+# 1. See what the remote migration history has (drift check) — read-only
+npx --yes supabase@3.4.0 migration list --db-url "postgresql://postgres.<project-ref>:<db-password>@<session-pooler-host>:5432/postgres"
+# 2. Dry run: must list ONLY 20261128001000_onboarding.sql as pending
+npx --yes supabase@3.4.0 db push --dry-run --db-url "<same url>"
+# 3. Apply
+npx --yes supabase@3.4.0 db push --db-url "<same url>"
+```
+
+The session-pooler URL is the route that worked historically (`da80680:docs/phase5/HANDOFF.md:11-17`).
+- If step 1 shows the Jul-15 migrations as not recorded remotely, **stop**. The history needs repairing first.
+
+### Open items
+
+- G.4: backup inclusion, which needs a restore merge rule.
+- The tool→service mapping for SEO-only clients is a guess, marked `TODO(tyrone)` in `tools.ts`.
