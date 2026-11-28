@@ -71,3 +71,12 @@ export class RevokedError extends Error {
     this.name = 'RevokedError';
   }
 }
+
+/** run() found something it didn't create in its way (e.g. a repository name taken):
+ * the step becomes "blocked" for a person — never adopted, never overwritten. */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ConflictError';
+  }
+}

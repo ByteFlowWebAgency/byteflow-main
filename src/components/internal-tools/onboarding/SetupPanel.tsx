@@ -14,7 +14,9 @@ import type { HowToValues } from '@/lib/onboarding/howto';
 import { RUN_EVENT_LABELS, RUN_STATUS_LABELS, STEP_STATUS_LABELS } from '@/lib/onboarding/labels';
 import type { ProvisionView, StepView } from '@/lib/onboarding/provision/executor';
 import { FINISHED } from '@/lib/onboarding/run';
-import type { SetupPlan } from '@/lib/onboarding/types';
+import { renderBriefing } from '@/lib/onboarding/briefing';
+import type { Onboarding, RunParams, SetupPlan } from '@/lib/onboarding/types';
+import GithubConnect from './GithubConnect';
 import HowToDetails from './HowToDetails';
 import { errorMessage } from './stores';
 import styles from './onboarding.module.css';
@@ -49,14 +51,29 @@ function resultLinks(step: StepView) {
   return links;
 }
 
+/** Offer a text file to save (the by-hand briefing files; rendered in the browser). */
+function download(path: string, content: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = path.split('/').pop() ?? path;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const REPO_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+
 export default function SetupPanel({
   onboardingId,
+  onboarding,
   plan,
   howToValues,
   disabled,
   onBusyChange,
 }: {
   onboardingId: string;
+  /** The saved onboarding (the briefing files are rendered from it). */
+  onboarding: Onboarding;
   plan: SetupPlan;
   howToValues: HowToValues;
   /** Another write on the page is in flight. */
@@ -67,6 +84,8 @@ export default function SetupPanel({
   const [error, setError] = useState<string | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: 'start' } | { kind: 'by-hand'; stepId: string }>(null);
+  const [repoName, setRepoName] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string[]>([]);
 
   const titleOf = (stepId: string) => plan.steps.find((s) => s.id === stepId)?.action ?? stepId;
 
@@ -120,9 +139,9 @@ export default function SetupPanel({
     }
   }
 
-  /** Start setup, then run steps in order. */
-  async function startAndRun() {
-    await runOn(await act('start', { action: 'start', onboardingId, params: {} }));
+  /** Start setup with the frozen parameters, then run steps in order. */
+  async function startAndRun(params: RunParams) {
+    await runOn(await act('start', { action: 'start', onboardingId, params }));
   }
 
   /** Retry one step; if it succeeds, carry on with the steps after it. */
@@ -147,6 +166,28 @@ export default function SetupPanel({
   // A withdrawn approval: show only what the stopped run already did (if anything).
   if (!data.approved && run?.status !== 'stopped') return null;
   const canContinue = automatic && run?.status === 'active' && nextRunnable(data) !== null && working === null;
+  const willRun = (stepId: string) => run?.steps.some((s) => s.stepId === stepId && s.status !== 'skipped') ?? false;
+  const needsRepo = willRun('github.create-repo') || willRun('github.grant-access') || willRun('claude-code.briefing-files');
+  const needsDevelopers = willRun('github.grant-access');
+  const repoValue = repoName ?? data.options.suggestedRepoName ?? '';
+  const startProblem =
+    needsRepo && !REPO_RE.test(repoValue)
+      ? 'Enter a repository name (letters, digits, dots, dashes, underscores).'
+      : needsDevelopers && chosen.length === 0
+        ? 'Tick at least one developer to invite.'
+        : null;
+  const startParams: RunParams = needsRepo
+    ? { github: { repoName: repoValue, collaborators: needsDevelopers ? chosen : [], permission: 'push' } }
+    : {};
+  // Instructions use the frozen parameters and connected accounts once they exist.
+  const values: HowToValues = {
+    ...howToValues,
+    repo: run?.params?.github?.repoName ?? (repoValue || howToValues.repo),
+    developers: run?.params?.github?.collaborators ?? null,
+    org: data.accounts.github?.label ?? null,
+    space: data.accounts.contentful?.label ?? null,
+  };
+  const githubPending = Boolean(run?.steps.some((s) => s.stepId.startsWith('github.') && s.status !== 'skipped' && !FINISHED.includes(s.status)));
 
   return (
     <section className={styles.setupPanel} aria-label="Setup">
@@ -170,10 +211,74 @@ export default function SetupPanel({
         </p>
       ) : (
         <>
-          {run.status === 'ready' && automatic && (
+          {automatic && githubPending && (run.status === 'ready' || run.status === 'active') && (
+            <GithubConnect
+              onboardingId={onboardingId}
+              installUrl={data.options.githubInstallUrl}
+              connected={data.accounts.github}
+              disabled={busy}
+              onSaved={refresh}
+            />
+          )}
+          {run.status === 'ready' && automatic && confirm?.kind !== 'start' && (
             <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => setConfirm({ kind: 'start' })}>
               {working === 'start' ? 'Starting…' : 'Start setup'}
             </button>
+          )}
+          {run.status === 'ready' && automatic && confirm?.kind === 'start' && (
+            <fieldset className={styles.startForm}>
+              <legend className={styles.phaseTitle}>Start setup</legend>
+              {needsRepo && (
+                <label className={styles.connectLabel}>
+                  Repository name (in the client&apos;s organization)
+                  <input className={styles.input} value={repoValue} onChange={(e) => setRepoName(e.target.value.trim())} spellCheck={false} />
+                </label>
+              )}
+              {needsDevelopers && (
+                <div role="group" aria-label="Developers to invite with Write access">
+                  <p className={styles.toolNote}>Invite with Write access (none is pre-ticked):</p>
+                  {data.options.collaborators.length === 0 && (
+                    <p className={styles.toolNote}>No developer accounts are configured on this server (ONBOARDING_GITHUB_COLLABORATORS).</p>
+                  )}
+                  {data.options.collaborators.map((c) => (
+                    <label key={c} className={styles.checkRow}>
+                      <input
+                        type="checkbox"
+                        checked={chosen.includes(c)}
+                        onChange={(e) => setChosen((list) => (e.target.checked ? [...list, c] : list.filter((x) => x !== c)))}
+                      />{' '}
+                      {c}
+                    </label>
+                  ))}
+                </div>
+              )}
+              <p className={styles.notice}>
+                {[
+                  willRun('github.create-repo') && `Create private repository ${data.accounts.github?.label ?? '[organization]'}/${repoValue || '[name]'}`,
+                  needsDevelopers && `invite ${chosen.length > 0 ? chosen.join(', ') : '[developers]'} with Write`,
+                  willRun('contentful.import-model') && 'set up the content model',
+                  willRun('claude-code.briefing-files') && 'commit 2 briefing files',
+                ]
+                  .filter(Boolean)
+                  .join('; ')}
+                . Nothing is ever deleted, and each step checks what already exists first.
+              </p>
+              {startProblem && <p className={`${styles.toolNote} ${styles.setupError}`}>{startProblem}</p>}
+              <div className={styles.connectRow}>
+                <button
+                  type="button"
+                  className={styles.primaryButton}
+                  disabled={busy || startProblem !== null}
+                  onClick={() => {
+                    setConfirm(null);
+                    void startAndRun(startParams);
+                  }}
+                >
+                  Confirm and start
+                </button>
+                <button type="button" className={styles.ghostButton} onClick={() => setConfirm(null)}>Cancel</button>
+              </div>
+            </fieldset>
           )}
           {canContinue && (
             <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => void runOn(data)}>
@@ -224,7 +329,16 @@ export default function SetupPanel({
                   )}
                   {open && (run.status === 'ready' || run.status === 'active') && (
                     <div className={styles.setupByHand}>
-                      <HowToDetails id={step.stepId} label={titleOf(step.stepId)} values={howToValues} summary="Do it by hand" open={!automatic || step.status === 'by-hand-required'} />
+                      <HowToDetails id={step.stepId} label={titleOf(step.stepId)} values={values} summary="Do it by hand" open={!automatic || step.status === 'by-hand-required'} />
+                      {step.stepId === 'claude-code.briefing-files' && (
+                        <div className={styles.connectRow}>
+                          {renderBriefing(onboarding, howToValues.client ?? '[client name]').map((f) => (
+                            <button key={f.path} type="button" className={styles.ghostButton} onClick={() => download(f.path, f.content)}>
+                              Download {f.path}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       <button
                         type="button"
                         className={styles.ghostButton}
@@ -271,21 +385,6 @@ export default function SetupPanel({
         </>
       )}
 
-      {confirm?.kind === 'start' && run && (
-        <ConfirmDialog
-          title="Start setup?"
-          body={`These steps will run in order in the client's own accounts: ${run.steps
-            .filter((s) => s.status !== 'skipped')
-            .map((s, i) => `(${i + 1}) ${titleOf(s.stepId)}`)
-            .join('; ')}. Nothing is ever deleted, and each step checks what already exists first.`}
-          confirmLabel="Start setup"
-          onCancel={() => setConfirm(null)}
-          onConfirm={async () => {
-            setConfirm(null);
-            await startAndRun();
-          }}
-        />
-      )}
       {confirm?.kind === 'by-hand' && (
         <ConfirmDialog
           title="Mark this step done by hand?"

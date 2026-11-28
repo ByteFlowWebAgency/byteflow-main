@@ -173,6 +173,7 @@ export default function PlanReview({
           {(plan.status === 'approved' || plan.log.some((e) => e.event === 'approved')) && (
             <SetupPanel
               onboardingId={onboarding.id}
+              onboarding={onboarding}
               plan={plan}
               howToValues={howToValues}
               disabled={locked}

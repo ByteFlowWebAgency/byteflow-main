@@ -41,9 +41,11 @@ import {
   provisioningEnabled,
   STEP_DEADLINE_MS,
 } from './config';
+import { suggestedRepoName } from '../howto';
+import { githubAppSlug } from './github/auth';
 import { createOutbound } from './http';
 import { getProvisioner } from './registry';
-import { PermanentError, RetryableError, RevokedError, type ProvisionContext } from './types';
+import { ConflictError, PermanentError, RetryableError, RevokedError, type ProvisionContext } from './types';
 
 if (typeof window !== 'undefined') {
   throw new Error('provision/executor.ts must never be imported from client code');
@@ -192,6 +194,16 @@ export interface ProvisionView {
   busy: boolean;
   /** Approval currently valid (server's view — the browser may be stale). */
   approved: boolean;
+  /** What the Start setup form and the connect card need (nothing secret). */
+  options: {
+    /** "https://github.com/apps/<slug>/installations/new", when the app is configured. */
+    githubInstallUrl: string | null;
+    /** GitHub accounts that may be invited (ONBOARDING_GITHUB_COLLABORATORS). */
+    collaborators: string[];
+    suggestedRepoName: string | null;
+  };
+  /** Connected account labels by tool, for instructions and the connect card. */
+  accounts: Partial<Record<'github' | 'contentful', { label: string; status: ToolConnection['status'] }>>;
 }
 
 function waitingFor(executor: RunStep['executor'], connections: ToolConnection[]): string | undefined {
@@ -240,6 +252,17 @@ function view(l: Loaded, run: ProvisioningRun | null, actor: Actor, busy: boolea
     availability: availabilityFor(actor, run, onboardingId),
     busy,
     approved: approvalValid(l),
+    options: {
+      githubInstallUrl: githubAppSlug() ? `https://github.com/apps/${githubAppSlug()}/installations/new` : null,
+      collaborators: allowedCollaborators(),
+      suggestedRepoName: suggestedRepoName(l.clientName),
+    },
+    accounts: Object.fromEntries(
+      l.connections.map((c) => [
+        c.toolId,
+        { label: c.account.kind === 'github' ? c.account.accountLogin : c.account.spaceId, status: c.status },
+      ]),
+    ),
   };
 }
 
@@ -296,7 +319,7 @@ export async function startRun(onboardingId: string, actor: Actor, params: RunPa
   if (!provisioningEnabled()) return refuse(503, 'OFF', 'Automatic setup is off on this server. Finish the steps by hand.');
   if (!isProvisioner(actor.email)) return refuse(403, 'NOT_ALLOWED', 'You aren’t on the list of people who can run automatic setup.');
   // S2.10: only accounts from ONBOARDING_GITHUB_COLLABORATORS can be invited.
-  const allowed = allowedCollaborators();
+  const allowed = allowedCollaborators().map((c) => c.toLowerCase());
   const outside = (params.github?.collaborators ?? []).filter((c) => !allowed.includes(c.toLowerCase()));
   if (outside.length > 0) {
     return refuse(400, 'VALIDATION', `Only the GitHub accounts configured on this server can be invited; not: ${outside.join(', ')}.`);
@@ -309,6 +332,12 @@ export async function startRun(onboardingId: string, actor: Actor, params: RunPa
     if (!checked.ok) return checked;
     const run = checked.value;
     if (run.status !== 'ready') return refuse(409, 'ALREADY_STARTED', 'Setup has already started for this approval.');
+    const runs = (id: string) => run.steps.some((x) => x.stepId === id && x.status !== 'skipped');
+    const needsGithub = runs('github.create-repo') || runs('github.grant-access') || runs('claude-code.briefing-files');
+    if (needsGithub && !params.github) return refuse(400, 'VALIDATION', 'Enter the repository name before starting.');
+    if (runs('github.grant-access') && (params.github?.collaborators.length ?? 0) === 0) {
+      return refuse(400, 'VALIDATION', 'Tick at least one developer to invite.');
+    }
     const started = withCompletion(
       appendRunLog(
         { ...run, status: 'active', params, startedBy: actor.email, startedAt: now },
@@ -328,7 +357,10 @@ export async function startRun(onboardingId: string, actor: Actor, params: RunPa
 
 function describeParams(p: RunParams): string {
   const parts: string[] = [];
-  if (p.github) parts.push(`repository ${p.github.repoName}, invite ${p.github.collaborators.join(', ')} (${p.github.permission})`);
+  if (p.github) {
+    const who = p.github.collaborators.length > 0 ? `invite ${p.github.collaborators.join(', ')} (${p.github.permission})` : 'no invitations';
+    parts.push(`repository ${p.github.repoName}, ${who}`);
+  }
   if (p.contentful) parts.push(`content model ${p.contentful.modelVersion}: ${p.contentful.contentTypeIds.join(', ')}`);
   return parts.length > 0 ? `Setup started: ${parts.join('; ')}.` : 'Setup started.';
 }
@@ -400,7 +432,10 @@ export async function executeStep(onboardingId: string, stepId: string, actor: A
       }
     } catch (e) {
       const message = http.redact(e instanceof Error ? e.message : 'Unexpected error.');
-      if (e instanceof RetryableError) {
+      if (e instanceof ConflictError) {
+        step = { ...step, status: 'blocked', error: message, finishedAt: now() };
+        run = appendRunLog(replaceStep(run, step), { event: 'blocked', actor: actor.email, stepId, detail: message }, now());
+      } else if (e instanceof RetryableError) {
         step = { ...step, status: 'retryable', error: message, finishedAt: now() };
         if (e.notBefore) step.notBefore = e.notBefore;
         run = appendRunLog(replaceStep(run, step), { event: 'retryable', actor: actor.email, stepId, detail: message }, now());
@@ -454,6 +489,47 @@ async function preflight(l: Loaded, stepId: string, actor: string) {
   const provisioner = getProvisioner(step.executor, l.onboarding!.id);
   if (!provisioner) return refuse(409, 'NO_PROVISIONER', 'This step can’t run automatically on this server yet — do it by hand.');
   return { ok: true as const, value: { run, step, connection: conn.value, provisioner } };
+}
+
+// ---- connections (ONBOARD-12) ----------------------------------------------------------------
+
+/**
+ * Store a verified GitHub connection under the step lock (so it can't race a step marking
+ * the old one revoked). Switching to a DIFFERENT organization is refused while the current
+ * approval's run has already done GitHub work: later steps would act on the wrong account.
+ */
+export async function saveGithubConnection(
+  onboardingId: string,
+  account: { installationId: number; accountId: number; accountLogin: string },
+  actor: Actor,
+): Promise<Outcome<ToolConnection>> {
+  const result = await withLock(onboardingId, 'connect', actor.email, async () => {
+    const l = await load(onboardingId);
+    if (!l.onboarding) return refuse(404, 'NOT_FOUND', 'No onboarding with that id.');
+    const existing = l.connections.find((c) => c.toolId === 'github');
+    const switching = existing && existing.account.kind === 'github' && existing.account.accountId !== account.accountId;
+    const githubWorkDone = l.runs.some(
+      (r) => isActive(r) && r.steps.some((s) => s.executor.startsWith('github.') && (s.attempts > 0 || s.status === 'succeeded')),
+    );
+    if (switching && githubWorkDone) {
+      return refuse(409, 'ACCOUNT_CHANGE', `This setup already worked in “${(existing!.account as { accountLogin: string }).accountLogin}”. Switching to another organization mid-run isn’t allowed — change the plan and approve again first.`);
+    }
+    const now = new Date().toISOString();
+    const record: ToolConnection = {
+      id: existing?.id ?? crypto.randomUUID(),
+      onboardingId,
+      toolId: 'github',
+      status: 'connected',
+      account: { kind: 'github', ...account },
+      connectedBy: actor.email,
+      connectedAt: now,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    };
+    await saveEntity('tool_connections', record as unknown as Record<string, unknown>);
+    return { ok: true as const, value: record };
+  });
+  return result ?? refuse(409, 'BUSY', 'A setup step is running right now. Try again in a moment.');
 }
 
 // ---- by hand -------------------------------------------------------------------------------

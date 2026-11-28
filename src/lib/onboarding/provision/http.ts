@@ -9,8 +9,8 @@
 //     a notBefore from Retry-After or the vendor's reset header; any other 4xx is permanent;
 //   - redaction: errors carry method, path template, status and a redacted vendor message —
 //     never headers, bodies or tokens.
-// ALLOW_RULES is empty until a provisioner phase adds its endpoints (GitHub: phase 12,
-// Contentful: phase 13), so in phase 11 every real request is refused.
+// ALLOW_RULES lists every endpoint the provisioners use (GitHub: phase 12; Contentful:
+// phase 13); anything else is refused before the network.
 
 import { isProductionBuild, REQUEST_TIMEOUT_MS } from './config';
 import { PermanentError, RetryableError } from './types';
@@ -32,8 +32,50 @@ export interface AllowRule {
   template: string;
 }
 
-/** The complete list of endpoints stage 2 may call. Phases 12–13 add entries here. */
-export const ALLOW_RULES: AllowRule[] = [];
+const SEG = '[A-Za-z0-9._-]+';
+const NUM = '[0-9]+';
+const gh = (method: Method, template: string, pattern: string): AllowRule => ({
+  host: 'api.github.com',
+  method,
+  template: `${method} ${template}`,
+  pattern: new RegExp(`^${pattern}$`),
+});
+
+/** The complete list of endpoints stage 2 may call (GitHub: ONBOARD-12; Contentful:
+ * ONBOARD-13). Nothing else is reachable — and there is no DELETE. */
+export const ALLOW_RULES: AllowRule[] = [
+  // App auth and installation lookups (app JWT).
+  gh('GET', '/orgs/{org}/installation', `/orgs/${SEG}/installation`),
+  gh('GET', '/app/installations/{id}', `/app/installations/${NUM}`),
+  gh('POST', '/app/installations/{id}/access_tokens', `/app/installations/${NUM}/access_tokens`),
+  // Repository (installation token).
+  gh('POST', '/orgs/{org}/repos', `/orgs/${SEG}/repos`),
+  gh('GET', '/repositories/{id}', `/repositories/${NUM}`),
+  gh('GET', '/repos/{owner}/{repo}', `/repos/${SEG}/${SEG}`),
+  // Collaborators.
+  gh('GET', '/repos/{owner}/{repo}/collaborators', `/repos/${SEG}/${SEG}/collaborators`),
+  gh('GET', '/repos/{owner}/{repo}/invitations', `/repos/${SEG}/${SEG}/invitations`),
+  gh('GET', '/repos/{owner}/{repo}/collaborators/{username}', `/repos/${SEG}/${SEG}/collaborators/${SEG}`),
+  gh('PUT', '/repos/{owner}/{repo}/collaborators/{username}', `/repos/${SEG}/${SEG}/collaborators/${SEG}`),
+  // Briefing commit through the Git Data API.
+  gh('GET', '/repos/{owner}/{repo}/commits', `/repos/${SEG}/${SEG}/commits`),
+  gh('GET', '/repos/{owner}/{repo}/contents/{path}', `/repos/${SEG}/${SEG}/contents/${SEG}(?:/${SEG})*`),
+  gh('GET', '/repos/{owner}/{repo}/git/ref/heads/{branch}', `/repos/${SEG}/${SEG}/git/ref/heads/${SEG}`),
+  gh('GET', '/repos/{owner}/{repo}/git/commits/{sha}', `/repos/${SEG}/${SEG}/git/commits/[0-9a-f]{40}`),
+  gh('POST', '/repos/{owner}/{repo}/git/trees', `/repos/${SEG}/${SEG}/git/trees`),
+  gh('POST', '/repos/{owner}/{repo}/git/commits', `/repos/${SEG}/${SEG}/git/commits`),
+  gh('PATCH', '/repos/{owner}/{repo}/git/refs/heads/{branch}', `/repos/${SEG}/${SEG}/git/refs/heads/${SEG}`),
+];
+
+/**
+ * Tests only: send requests to a LOCAL mock instead (`<origin>/<host><path>`). Ignored in
+ * production builds, and only a loopback http origin is accepted.
+ */
+function mockOrigin(): string | null {
+  if (isProductionBuild()) return null;
+  const origin = process.env.ONBOARDING_MOCK_API_ORIGIN?.trim();
+  return origin && /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}$/.test(origin) ? origin : null;
+}
 
 export interface OutboundRequest {
   host: Host;
@@ -176,11 +218,13 @@ export function createOutbound(options: OutboundOptions = {}): Outbound {
       const timeoutMs = Math.min(REQUEST_TIMEOUT_MS, left);
       let res: Response;
       try {
-        res = await doFetch(`https://${req.host}${req.path}`, {
+        const mock = mockOrigin();
+        res = await doFetch(mock ? `${mock}/${req.host}${req.path}` : `https://${req.host}${req.path}`, {
           method: req.method,
           headers: req.headers,
           body: req.body === undefined ? undefined : JSON.stringify(req.body),
-          redirect: 'error',
+          // Never follow a redirect (a token must not travel elsewhere); a 3xx is reported.
+          redirect: 'manual',
           signal: AbortSignal.timeout(timeoutMs),
           cache: 'no-store',
         });
@@ -206,6 +250,11 @@ export function createOutbound(options: OutboundOptions = {}): Outbound {
         } catch {
           body = null;
         }
+      }
+      if (res.status >= 300 && res.status < 400) {
+        // Renamed or transferred resources answer 301: never followed, never retried forever.
+        if (req.accept?.includes(res.status)) return { status: res.status, headers, body };
+        throw new PermanentError(`${rule.template} → HTTP ${res.status}: the resource moved (renamed or transferred).`);
       }
       if (res.status < 400) return { status: res.status, headers, body };
 

@@ -1,0 +1,19 @@
+{
+  "_readme": "Fields for registering the ByteFlow Setup GitHub App by hand (ONBOARD-12 task 1; see RUNBOOK-ONBOARDING-SETUP.md). Register it under the account you choose: a personal account (Settings → Developer settings → GitHub Apps → New GitHub App) or an organization you own (its Settings → Developer settings → GitHub Apps). App names are global on GitHub — if 'ByteFlow Setup' is taken, use a variant and put the resulting slug in ONBOARDING_GITHUB_APP_SLUG. Keys starting with '_' are notes, not GitHub fields.",
+  "name": "ByteFlow Setup",
+  "url": "https://byteflow.us",
+  "description": "Sets up a client's website repository for ByteFlow: creates one private repository, invites ByteFlow's developers, and commits the project briefing files. Never deletes anything.",
+  "public": true,
+  "_public_note": "Under 'Where can this GitHub App be installed?' choose 'Any account' — a private app can only be installed on the account that owns it.",
+  "hook_attributes": { "active": false },
+  "_webhook_note": "Untick 'Active' under Webhook. No webhook, no callback URL, no setup URL, and do not request user authorization (S2.9).",
+  "default_permissions": {
+    "repository_creation": "write",
+    "administration": "write",
+    "contents": "write",
+    "metadata": "read"
+  },
+  "_permissions_note": "Repository permissions only. 'Repository creation' (write) creates the repository; 'Administration' (write) is needed only to add collaborators; 'Contents' (write) commits the briefing files; 'Metadata' (read) is mandatory. No organization or account permissions. If the form names 'Repository creation' differently, pick the repository-creation permission GitHub shows.",
+  "default_events": [],
+  "_after_registering": "Note the App ID (ONBOARDING_GITHUB_APP_ID) and the slug from the app's public URL (ONBOARDING_GITHUB_APP_SLUG). Generate a private key, then put the downloaded .pem file as ONE line of base64 in ONBOARDING_GITHUB_APP_PRIVATE_KEY (commands in .env.example). Store the .pem in your password manager and delete the download."
+}

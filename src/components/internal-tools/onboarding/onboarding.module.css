@@ -1189,3 +1189,41 @@
   flex: 1 1 280px;
   margin-top: 0;
 }
+
+/* ---- GitHub connect card and Start setup form (ONBOARD-12) -------------------------- */
+
+.connectCard,
+.startForm {
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connectRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.connectLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--bf-color-fg);
+}

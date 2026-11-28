@@ -37,7 +37,11 @@ export function accountAllowed(identifier: string): boolean {
 /** GitHub usernames ByteFlow may invite (S2.10). Tyrone picks among these at Start setup;
  * nothing outside this list can be frozen into a run. */
 export function allowedCollaborators(): string[] {
-  return list('ONBOARDING_GITHUB_COLLABORATORS');
+  // Original letter case for display; compare case-insensitively.
+  return (process.env.ONBOARDING_GITHUB_COLLABORATORS ?? '')
+    .split(',')
+    .map((v) => v.trim())
+    .filter((v) => /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(v));
 }
 
 /** `next build` / `next start`. Test-only switches (fakes, short lock TTL, blocked mode)

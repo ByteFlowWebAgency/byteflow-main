@@ -13,6 +13,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 9 | `ONBOARD-09-STAGE2-RECON.md` | ✅ Complete (`RECON-STAGE2.md`) |
 | 10 | `ONBOARD-10-REGISTRY-DATA.md` | ✅ Complete. Migration on the **local stack only**; live commands for Tyrone below |
 | 11 | `ONBOARD-11-EXECUTOR.md` | ✅ Complete (fake provisioners; no outbound calls) |
+| 12 | `ONBOARD-12-GITHUB.md` | ✅ Built and contract-tested against a **local mock** of GitHub. **Sandbox run not done:** it needs Tyrone to register the app and go ahead |
 
 Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
@@ -1202,3 +1203,111 @@ A separate reviewer read the code cold. Everything below was fixed, and the fixe
   - stopped runs are shown when an approval is withdrawn;
   - lazy reconcile logs as `system`;
   - the `token` redaction no longer eats ordinary prose.
+
+---
+
+## Phase 12: GitHub provisioner
+
+This phase builds the GitHub steps. **No request was sent to the real GitHub.** Every test used a local mock of the GitHub API, either in-process or served on `127.0.0.1:4010`. The spec's final gate item, the **sandbox run, is not done**: it needs Tyrone's explicit go-ahead, a registered app and a practice organization (below).
+
+### What was built
+
+- **App registration fields.** `src/lib/onboarding/provision/github/app-manifest.json`, outside the gitignored `docs/`, lists:
+  - a public app, installable by any account;
+  - repository permissions only: Repository creation (write), Administration (write), Contents (write), Metadata (read);
+  - no webhook, setup URL, callback or user authorization.
+  
+  Tyrone registers it under whichever account he chooses (S2.16).
+- **Keys** (`provision/keys.ts`). A base64 single-line PEM, validated (alphabet, header, `createPrivateKey`, RSA ≥ 2048), cached by raw value. Errors name the variable, never the value.
+- **Auth** (`github/auth.ts`):
+  - an RS256 app JWT, with `iat` 60 s back, `exp` 9 minutes ahead, and `iss` set to the app id;
+  - installation tokens minted per step and scoped to the new repository for the later steps;
+  - both are registered for redaction, kept in memory only, and never stored or returned;
+  - a 404 or 403 when minting means revoked.
+- **Connect, with no inbound redirect** (`github/connect.ts` and `POST /api/onboarding/connections`):
+  1. `check` looks up `GET /orgs/{org}/installation` with the app JWT and verifies it: an Organization, matching login, not suspended, repository selection reported, and administration/contents write plus metadata read.
+  2. `save` re-verifies, requires the same installation id as the check, and stores `installationId`, `accountId` and `accountLogin` under the step lock.
+  3. Switching to a **different** organization while the active run has done GitHub work is refused (`ACCOUNT_CHANGE`).
+  
+  The lookup is outbound, so it sits behind the kill switch, the allow-list, "GitHub configured" and the sandbox rule.
+- **Provisioners** (`github/provisioners.ts`):
+  - **`create-repo`**:
+    - adopts only by the stored repository id (from this run or an earlier run, matching the owner id);
+    - a taken name with no stored id, or a 301 (renamed), is a **conflict**, never adopted by name;
+    - it runs `POST /orgs/{org}/repos` with `private: true, auto_init: true`, and a 422 there is a conflict.
+  - **`grant-access`**:
+    - checks each frozen developer **per user**, plus live, non-expired invitations;
+    - never re-invites and never PUTs an existing collaborator, which could lower their access;
+    - invites with `push`, one at a time, at least 1 s apart.
+  - **`commit-briefing`**:
+    - one commit through the Git Data API, `force: false`, with a marker in the message, so `check()` finds it;
+    - it **refuses to overwrite** an existing `CLAUDE.md` or `docs/PROJECT.md`;
+    - only a genuine non-fast-forward is retried; a protected branch or organization rule fails with GitHub's reason.
+  - **Inaccessible repository:** retried for 3 attempts, then a permanent failure with a plain explanation.
+- **Briefing files** (`src/lib/onboarding/briefing.ts`, pure). `CLAUDE.md` and `docs/PROJECT.md` are rendered only from the record: client name (tidied to one line, with `|` escaped), services, tools, start date and target launch. Everything else is a `[placeholder]`. The same function serves the provisioner and the Setup panel's **Download** buttons, which are the by-hand path.
+- **Outbound** (`http.ts`):
+  - 18 anchored GitHub rules, and **no `DELETE`**;
+  - `redirect: 'manual'` with a 3xx reported, never followed, and not retried forever;
+  - `ONBOARDING_MOCK_API_ORIGIN` points requests at a loopback mock for tests. It's ignored in production builds and accepts only `http://127.0.0.1` or `localhost`.
+- **Setup panel UI**:
+  - the **GitHub connect card**: status, the install link with the one-repository rule, the organization field, Check, and "Yes — connect `<org>`";
+  - the **Start setup form**: repository name (suggested `<client-slug>-website`), developer checkboxes from `ONBOARDING_GITHUB_COLLABORATORS` with none pre-ticked, and exact confirm text;
+  - by-hand instructions filled with the frozen repository, the developers and the connected organization;
+  - briefing downloads.
+  
+  Start setup requires the GitHub details when GitHub steps will run, and at least one developer only when the invite step runs.
+- **Deviation: where the connect card lives.** It's in the Setup panel on the Plan tab, not the onboarding form's Setup tab, so that connecting, starting and the step statuses are in one place.
+
+### Gate evidence
+
+| Suite | Result |
+| --- | --- |
+| `phase12-contract.ts` (provisioners, auth and connect against an in-process mock) | **39 / 39** |
+| `phase12-e2e.ts` (real routes and UI, dev server → mock on loopback) | **31 / 31**, twice after the review fixes |
+| Regression on the fake-provisioner server: phase 3, 7 guards, 7 browser, 10 browser, 10 engine, 11 engine, 11 API, 11 browser | all pass |
+
+Spec gate items:
+
+- **Contract tests against a local mock** (no real calls):
+  - created;
+  - 422 for a taken name with no stored id → conflict; another onboarding wanting the same name is **blocked**;
+  - 409 (repository initialising) → retryable, then success;
+  - 403 with `Retry-After` → recorded with `notBefore` about 90 s later, and no immediate retry;
+  - an invitation already pending → no re-invite (one PUT on the retry); an expired one is re-sent;
+  - a personal account, a suspended installation or missing permissions → refused at connect;
+  - an org not on the sandbox list → 403 before any call;
+  - a revoked installation → step `failed`, connection `revoked`, "reconnect", and the next run is refused, so nothing loops;
+  - a developer not in the env list, or none ticked → refused before any call.
+- **End to end:**
+  - connect → start → three steps run for real against the mock → complete, with one repository, one invite and one commit;
+  - **re-approval → re-run → every step adopted, with no duplicates**.
+- **The only way out.** Only `provision/http.ts` calls `fetch` in `src/lib/onboarding`.
+- **No secrets leaked and nothing deleted:**
+  - no allow-list rule uses DELETE, and the mock never received one;
+  - no minted token or JWT appears in any result, error, database row or the dev-server log; the minted values were searched for;
+  - the dev server's blocker log shows **no** attempt to reach the real GitHub.
+- **Lint, typecheck and `next build`:** pass. No client chunk contains the mock-origin or fake switches.
+- **Sandbox run: NOT DONE.** It needs, from Tyrone:
+  - the GitHub App registered from `app-manifest.json`;
+  - the `ONBOARDING_GITHUB_*` values;
+  - a practice organization with the app installed;
+  - his explicit go-ahead in a session.
+
+### Adversarial review: findings and what was done
+
+All of these were fixed, and the fixes are tested:
+
+1. **A protected branch was retried forever.** A 422 on the ref update was always treated as "the branch moved". Now only "not a fast forward" retries; anything else is permanent with GitHub's reason.
+2. **Redirects looked like network errors.** A 301 counted as a retryable network error. Now a 3xx is a permanent "moved" result, and on the name lookup it's a conflict.
+3. **Skipping the invite step still sent a developer.** It now sends none; Start setup requires a developer only when invites run.
+4. **Some failures could retry forever, and the org could be switched mid-run.** "Not visible yet" now becomes permanent after 3 attempts. The connection save takes the lock and refuses an organization switch mid-run.
+5. **One token wasn't scoped to the repository.** Tokens for the later steps are now scoped from the start.
+6. **The briefing commit could overwrite edited files.** It now refuses if either file already exists.
+7. **Expired invitations counted as pending.** They're now ignored.
+8. **Smaller fixes:**
+   - collaborators are checked per user, and an existing collaborator is never PUT;
+   - the conflict text is clearer;
+   - the repository name field no longer snaps back when cleared;
+   - the connect card has `role="group"`;
+   - the client name is tidied in the briefing files;
+   - the `http.ts` header comment is updated.

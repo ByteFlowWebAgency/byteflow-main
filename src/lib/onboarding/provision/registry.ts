@@ -5,6 +5,8 @@
 import type { ExecutorKey } from '../types';
 import { isProductionBuild } from './config';
 import { fakeBehaviour, fakeProvisioner } from './fakes';
+import { githubConfigured } from './github/auth';
+import { commitBriefing, createRepo, grantAccess } from './github/provisioners';
 import type { Provisioner } from './types';
 
 if (typeof window !== 'undefined') {
@@ -13,7 +15,12 @@ if (typeof window !== 'undefined') {
 
 /** Real provisioners, added here by later phases. `configured` says whether its env (app
  * id, key…) is present — never which value is missing. */
-const REAL: Partial<Record<ExecutorKey, { provisioner: Provisioner; configured: () => boolean }>> = {};
+const REAL: Partial<Record<ExecutorKey, { provisioner: Provisioner; configured: () => boolean }>> = {
+  // ONBOARD-12: the ByteFlow Setup GitHub App.
+  'github.create-repo': { provisioner: createRepo, configured: githubConfigured },
+  'github.grant-access': { provisioner: grantAccess, configured: githubConfigured },
+  'github.commit-briefing': { provisioner: commitBriefing, configured: githubConfigured },
+};
 
 export function getProvisioner(executor: ExecutorKey, onboardingId: string): Provisioner | null {
   if (!isProductionBuild() && process.env.ONBOARDING_FAKE_CONFIG) {

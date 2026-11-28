@@ -455,11 +455,10 @@ const validators: Record<EntityName, Validator> = {
         }
         if (
           !Array.isArray(g.collaborators) ||
-          g.collaborators.length === 0 ||
           !g.collaborators.every((c) => typeof c === 'string' && GITHUB_LOGIN_RE.test(c)) ||
           hasDuplicates(g.collaborators.map((c) => String(c).toLowerCase()))
         ) {
-          return 'params.github.collaborators must be one or more distinct GitHub usernames';
+          return 'params.github.collaborators must be distinct GitHub usernames';
         }
         if (g.permission !== 'push') return 'params.github.permission must be push';
       }
