@@ -38,6 +38,16 @@ export type PlanStatus = (typeof PLAN_STATUSES)[number];
 export const PLAN_LOG_EVENTS = ['created', 'edited', 'approved', 'invalidated'] as const;
 export type PlanLogEvent = (typeof PLAN_LOG_EVENTS)[number];
 
+/** The provisioners stage 2 can run (ONBOARD-08 §Registry). A closed list: a plan step
+ * exists only for an action whose registry entry names one of these. */
+export const EXECUTOR_KEYS = [
+  'github.create-repo',
+  'github.grant-access',
+  'github.commit-briefing',
+  'contentful.content-model',
+] as const;
+export type ExecutorKey = (typeof EXECUTOR_KEYS)[number];
+
 /** A selected tool. The mode is snapshotted when the onboarding is saved, so the record
  * alone determines the setup plan even if the registry's mode changes later. */
 export interface SelectedTool {
@@ -98,6 +108,8 @@ export interface PlanStep {
   /** Creates an account or touches a client-facing system: must be confirmed explicitly. */
   sensitive: boolean;
   skipped: boolean;
+  /** The provisioner that runs this step (stage 2). Every plan step has one. */
+  executor: ExecutorKey;
 }
 
 export interface PlanLogEntry {
@@ -119,6 +131,157 @@ export interface SetupPlan {
   approvedBy?: string;
   approvedAt?: string;
   log: PlanLogEntry[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ---- Stage 2 (ONBOARD-10): connections and provisioning runs ---------------------------
+// Server-only entities: stored through storage/server.ts, NEVER served by the generic
+// /api/crm routes (see SERVER_ONLY_ENTITIES), and they hold no secrets — vendor tokens are
+// minted per request from the app keys in env and never stored (decision S2.2).
+
+/** Tools stage 2 can connect to through a client-installed vendor app. */
+export const CONNECTABLE_TOOLS = ['github', 'contentful'] as const;
+export type ConnectableToolId = (typeof CONNECTABLE_TOOLS)[number];
+
+export const CONNECTION_STATUSES = ['connected', 'revoked'] as const;
+export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
+
+export type ConnectionAccount =
+  | {
+      kind: 'github';
+      /** GitHub App installation on the client's organization. */
+      installationId: number;
+      /** Stored because logins can be renamed; later lookups use the ids. */
+      accountId: number;
+      accountLogin: string;
+    }
+  | {
+      kind: 'contentful';
+      spaceId: string;
+      environmentId: string;
+      appDefinitionId: string;
+      /** Space name shown to Tyrone when he confirmed the connection. */
+      label?: string;
+    };
+
+/** One per onboarding and tool (unique at the database level). */
+export interface ToolConnection {
+  id: string;
+  onboardingId: string;
+  toolId: ConnectableToolId;
+  status: ConnectionStatus;
+  account: ConnectionAccount;
+  connectedBy: string;
+  connectedAt: string;
+  revokedAt?: string;
+  revokedReason?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const RUN_STATUSES = ['ready', 'active', 'complete', 'stopped', 'superseded'] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+/** A step that is executing has no stored status: "busy" comes from the step lock, so a
+ * server killed mid-step leaves nothing stuck once the lock expires. */
+export const STEP_STATUSES = [
+  'pending',
+  'skipped',
+  'succeeded',
+  'retryable',
+  'failed',
+  'blocked',
+  'done-by-hand',
+  'by-hand-required',
+] as const;
+export type StepStatus = (typeof STEP_STATUSES)[number];
+
+export const RUN_LOG_EVENTS = [
+  'created',
+  'started',
+  'attempt',
+  'succeeded',
+  'adopted',
+  'retryable',
+  'failed',
+  'blocked',
+  'by-hand',
+  'stopped',
+  'superseded',
+  'completed',
+] as const;
+export type RunLogEvent = (typeof RUN_LOG_EVENTS)[number];
+
+/** Result values a step may store: ids, names and URLs only — never a credential. */
+export type StepResult = Record<string, string | number | boolean | string[]>;
+
+/** The only result keys each provisioner may store (the validator enforces it), so a
+ * token can't ride along under an arbitrary key. Extend here when a provisioner needs more. */
+export const STEP_RESULT_KEYS: Record<ExecutorKey, readonly string[]> = {
+  'github.create-repo': ['repositoryId', 'fullName', 'htmlUrl', 'defaultBranch'],
+  'github.grant-access': ['invited', 'added', 'alreadyCollaborators'],
+  'github.commit-briefing': ['commitSha', 'commitUrl', 'files'],
+  'contentful.content-model': ['spaceId', 'environmentId', 'created', 'adopted'],
+};
+
+export interface RunStep {
+  stepId: string;
+  executor: ExecutorKey;
+  status: StepStatus;
+  attempts: number;
+  startedAt?: string;
+  finishedAt?: string;
+  result?: StepResult;
+  /** The resource already existed and was proven ours by stored ids (check() → done). */
+  adopted?: boolean;
+  /** Sanitized, human-readable; never a token, header or request body. */
+  error?: string;
+  /** Earliest time a retry is allowed (from Retry-After / vendor reset headers). */
+  notBefore?: string;
+  /** Who marked it done by hand (S2.15). */
+  doneBy?: string;
+}
+
+/** Parameters frozen at Start setup (phases 12–13); they can't change while a run is active. */
+export interface RunParams {
+  github?: {
+    repoName: string;
+    /** Chosen from ONBOARDING_GITHUB_COLLABORATORS at Start setup (S2.10). */
+    collaborators: string[];
+    permission: 'push';
+  };
+  contentful?: {
+    modelVersion: string;
+    contentTypeIds: string[];
+  };
+}
+
+export interface RunLogEntry {
+  /** Server time. */
+  at: string;
+  event: RunLogEvent;
+  /** The session user, or "system". */
+  actor: string;
+  stepId?: string;
+  detail?: string;
+}
+
+/** One per approval: (onboardingId, approvedAt) is unique at the database level. */
+export interface ProvisioningRun {
+  id: string;
+  onboardingId: string;
+  planId: string;
+  approvedAt: string;
+  approvedBy: string;
+  basedOn: string;
+  status: RunStatus;
+  params?: RunParams;
+  startedBy?: string;
+  startedAt?: string;
+  steps: RunStep[];
+  /** Append-only, server-stamped. */
+  log: RunLogEntry[];
   createdAt: string;
   updatedAt: string;
 }

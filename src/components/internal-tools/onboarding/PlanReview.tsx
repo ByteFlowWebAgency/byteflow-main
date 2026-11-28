@@ -19,6 +19,8 @@ import {
 import { getTool } from '@/lib/onboarding/tools';
 import type { Onboarding, PlanLogEntry, SetupPlan } from '@/lib/onboarding/types';
 import ModeBadge from './ModeBadge';
+import HowToDetails from './HowToDetails';
+import type { HowToValues } from '@/lib/onboarding/howto';
 import { errorMessage, savePlan } from './stores';
 import styles from './onboarding.module.css';
 
@@ -40,6 +42,7 @@ export default function PlanReview({
   onboarding,
   plan,
   viewerEmail,
+  howToValues,
   disabled,
   onPlanChange,
   onPlanCreated,
@@ -50,6 +53,8 @@ export default function PlanReview({
   onboarding: Onboarding;
   plan: SetupPlan | null;
   viewerEmail?: string;
+  /** What the "how to" instructions may fill in about this client. */
+  howToValues: HowToValues;
   /** The onboarding form is saving, or another write on the page is in flight. */
   disabled: boolean;
   onPlanChange: (plan: SetupPlan) => void;
@@ -275,10 +280,13 @@ export default function PlanReview({
             <aside className={styles.planAside} aria-label="Checklist and audit log">
               {checklist.length > 0 && (
                 <div className={styles.planAsideCard}>
-                  <h3 className={styles.phaseTitle}>Checklist items (manual — added to the workflow)</h3>
+                  <h3 className={styles.phaseTitle}>Checklist items (done by a person — added to the workflow)</h3>
                   <ul className={styles.summaryList}>
                     {checklist.map((c) => (
-                      <li key={c.templateKey}>{c.title}</li>
+                      <li key={c.templateKey} className={styles.checklistAsideItem}>
+                        <span>{c.title}</span>
+                        <HowToDetails id={c.templateKey} label={c.title} values={howToValues} />
+                      </li>
                     ))}
                   </ul>
                 </div>

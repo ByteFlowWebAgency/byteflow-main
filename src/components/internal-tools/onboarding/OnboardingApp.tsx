@@ -38,6 +38,8 @@ import PlanReview from './PlanReview';
 import { reconcileChecklist, syncPlanWithTools } from '@/lib/onboarding/plan';
 import type { SetupPlan } from '@/lib/onboarding/types';
 import DocumentAction from './DocumentAction';
+import HowToDetails from './HowToDetails';
+import type { HowToValues } from '@/lib/onboarding/howto';
 import styles from './onboarding.module.css';
 
 /** Template items (phase 5) plus, once a setup plan exists, the plan's checklist items
@@ -295,6 +297,12 @@ export default function OnboardingApp({
       onboarding: existing,
     };
   }, [existing, crm.data.organizations, crm.data.contacts]);
+
+  // Values the "how to" instructions may fill in (stage 2 adds connections and run params).
+  const howToValues: HowToValues = useMemo(
+    () => ({ client: prefillSource?.organization.name ?? null }),
+    [prefillSource],
+  );
 
   const progress = {
     done: items.filter((i) => i.status === 'done').length,
@@ -916,6 +924,9 @@ export default function OnboardingApp({
                   setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
                 }
                 renderExtra={(item) => {
+                  if (item.source === 'plan') {
+                    return <HowToDetails id={item.templateKey} label={item.title} values={howToValues} />;
+                  }
                   const entry = templateEntryFor(item.templateKey);
                   if (item.kind !== 'document' || !entry?.document) return null;
                   return (
@@ -957,6 +968,7 @@ export default function OnboardingApp({
                 onboarding={existing}
                 plan={plan}
                 viewerEmail={viewerEmail}
+                howToValues={howToValues}
                 disabled={saving || statusBusy > 0}
                 onPlanChange={setPlan}
                 onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
@@ -975,7 +987,7 @@ export default function OnboardingApp({
       {confirmDelete && existing && (
         <ConfirmDialog
           title="Delete this onboarding?"
-          body="This permanently deletes the onboarding, its workflow items and its setup plan. The CRM client and any documents are not affected."
+          body="This permanently deletes the onboarding, its workflow items, its setup plan, its setup connections and its setup run history. Nothing in the client's own accounts (GitHub, Contentful and the rest) is deleted. The CRM client and any documents are not affected."
           confirmLabel="Delete onboarding"
           danger
           onCancel={() => setConfirmDelete(false)}

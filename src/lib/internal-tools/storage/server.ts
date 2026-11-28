@@ -7,7 +7,8 @@
 // any accidental client import fail loudly at load time.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EntityName } from './types';
+import { SERVER_ONLY_ENTITIES, type EntityName } from './types';
+import { validateEntity } from './validate';
 
 if (typeof window !== 'undefined') {
   throw new Error('storage/server.ts must never be imported from client code');
@@ -48,6 +49,20 @@ function getClient(): SupabaseClient {
 
 /** Thrown for failed Supabase queries; the route layer maps it to a 502 envelope. */
 export class UpstreamError extends Error {}
+
+/** Thrown when a server-only record fails validation at write time (nothing is written). */
+export class InvalidRecordError extends Error {}
+
+/**
+ * Server-only stage 2 records (SERVER_ONLY_ENTITIES) are validated HERE, on every write,
+ * not only by callers: their validators are what keep credentials out of the database
+ * (unknown keys and token-shaped values are refused), so no bespoke writer can skip them.
+ */
+function assertWritable(entity: EntityName, payload: Row): void {
+  if (!(SERVER_ONLY_ENTITIES as readonly string[]).includes(entity)) return;
+  const problem = validateEntity(entity, payload);
+  if (problem) throw new InvalidRecordError(`${entity}: ${problem}`);
+}
 
 type Row = Record<string, unknown>;
 
@@ -119,6 +134,19 @@ const extractColumns: Record<EntityName, (e: Row) => Row> = {
     onboarding_id: uuidOrNull(e.onboardingId),
     status: e.status,
   }),
+  // Stage 2 (supabase/migrations/*_onboarding_stage2.sql). Server-only: never served by the
+  // generic routes (SERVER_ONLY_ENTITIES). (onboarding_id, tool_id) and
+  // (onboarding_id, approved_at) are unique.
+  tool_connections: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    tool_id: e.toolId,
+    status: e.status,
+  }),
+  provisioning_runs: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    status: e.status,
+    approved_at: e.approvedAt,
+  }),
 };
 
 function toRow(entity: EntityName, payload: Row): Row {
@@ -173,6 +201,7 @@ export async function getEntity(
 }
 
 export async function saveEntity(entity: EntityName, payload: Row): Promise<void> {
+  assertWritable(entity, payload);
   const { error } = await getClient().from(entity).upsert(toRow(entity, payload));
   if (error) throw new UpstreamError(error.message);
 }
@@ -183,6 +212,7 @@ export async function saveEntities(
   entity: EntityName,
   payloads: Row[],
 ): Promise<void> {
+  payloads.forEach((p) => assertWritable(entity, p));
   for (let i = 0; i < payloads.length; i += BULK_CHUNK) {
     const chunk = payloads.slice(i, i + BULK_CHUNK).map((p) => toRow(entity, p));
     const { error } = await getClient().from(entity).upsert(chunk);

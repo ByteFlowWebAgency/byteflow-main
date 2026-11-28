@@ -9,13 +9,16 @@
 
 import { createStore } from './client';
 import { validateEntity } from './validate';
-import type { EntityName } from './types';
+import type { BrowserEntityName, EntityName } from './types';
 
 export const BACKUP_FORMAT = 'byteflow-internal-tools-backup' as const;
 export const BACKUP_VERSION = 1 as const;
 
-/** FK dependency order: orgs before contacts before deals before activities/meetings. */
-const ENTITY_ORDER: EntityName[] = [
+/** FK dependency order: orgs before contacts before deals before activities/meetings.
+ * Stage 2's server-only entities (tool_connections, provisioning_runs) are deliberately
+ * left out (G.4): the generic routes can't reach them, and they only make sense next to the
+ * onboarding they cascade from. The type keeps them out at compile time. */
+const ENTITY_ORDER: BrowserEntityName[] = [
   'organizations',
   'contacts',
   'deals',

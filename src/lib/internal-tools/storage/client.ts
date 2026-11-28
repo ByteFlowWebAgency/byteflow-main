@@ -3,7 +3,7 @@
 // call fetch('/api/...') — components import createStore()/backup helpers and know
 // nothing about routes or Supabase (01-CONTEXT-AND-STORAGE.md).
 
-import type { ApiEnvelope, EntityName, EntityStore, StorageErrorCode } from './types';
+import type { ApiEnvelope, BrowserEntityName, EntityStore, StorageErrorCode } from './types';
 
 /**
  * Every adapter failure surfaces as a StorageError so screens can branch on `code`
@@ -22,7 +22,7 @@ export class StorageError extends Error {
   }
 }
 
-function baseUrl(entity: EntityName): string {
+function baseUrl(entity: BrowserEntityName): string {
   return entity === 'budgets' ? '/api/budgets' : `/api/crm/${entity}`;
 }
 
@@ -85,8 +85,10 @@ export function approveSetupPlan<T>(onboardingId: string, confirmedSensitive: st
   });
 }
 
+/** The generic store. Server-only entities (SERVER_ONLY_ENTITIES) can't be named here —
+ * the generic routes would refuse them anyway (404). */
 export function createStore<T extends { id: string }>(
-  entity: EntityName,
+  entity: BrowserEntityName,
 ): EntityStore<T> {
   const base = baseUrl(entity);
   return {

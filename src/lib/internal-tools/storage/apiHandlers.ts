@@ -18,7 +18,7 @@ import {
 import { validateEntity } from './validate';
 import { planWriteProblem, stampNewLogEntries } from '@/lib/onboarding/plan';
 import type { SetupPlan } from '@/lib/onboarding/types';
-import { LIST_FILTERS, type EntityName, type StorageErrorCode } from './types';
+import { LIST_FILTERS, type BrowserEntityName, type StorageErrorCode } from './types';
 
 function fail(status: number, code: StorageErrorCode, message: string) {
   return NextResponse.json({ error: { code, message } }, { status });
@@ -53,7 +53,7 @@ function upstream(error: unknown) {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function handleList(request: NextRequest, entity: EntityName) {
+export async function handleList(request: NextRequest, entity: BrowserEntityName) {
   const denied = await gate();
   if (denied) return denied;
   // Optional server-side filter (LIST_FILTERS). No query string = the unchanged full list.
@@ -82,7 +82,7 @@ export async function handleList(request: NextRequest, entity: EntityName) {
 
 export async function handleGet(
   request: NextRequest,
-  entity: EntityName,
+  entity: BrowserEntityName,
   id: string,
 ) {
   const denied = await gate();
@@ -98,7 +98,7 @@ export async function handleGet(
   }
 }
 
-export async function handleSave(request: NextRequest, entity: EntityName) {
+export async function handleSave(request: NextRequest, entity: BrowserEntityName) {
   const denied = await gate();
   if (denied) return denied;
   let payload: unknown;
@@ -128,7 +128,7 @@ export async function handleSave(request: NextRequest, entity: EntityName) {
   }
 }
 
-export async function handleSaveMany(request: NextRequest, entity: EntityName) {
+export async function handleSaveMany(request: NextRequest, entity: BrowserEntityName) {
   const denied = await gate();
   if (denied) return denied;
   let payload: unknown;
@@ -158,7 +158,7 @@ export async function handleSaveMany(request: NextRequest, entity: EntityName) {
 
 export async function handleRemove(
   request: NextRequest,
-  entity: EntityName,
+  entity: BrowserEntityName,
   id: string,
 ) {
   const denied = await gate();

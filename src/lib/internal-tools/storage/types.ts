@@ -13,7 +13,9 @@ export type EntityName =
   | 'budgets'
   | 'onboardings'
   | 'workflow_items'
-  | 'setup_plans';
+  | 'setup_plans'
+  | 'tool_connections'
+  | 'provisioning_runs';
 
 // Entities served by /api/crm/[entity]. Not everything here is strictly "CRM" (meetings,
 // documents and the onboarding entities hang off a CRM organization) — this list only
@@ -31,6 +33,26 @@ export const CRM_ENTITIES = [
 ] as const satisfies readonly EntityName[];
 
 export type CrmEntityName = (typeof CRM_ENTITIES)[number];
+
+/**
+ * Stored through server.ts but NEVER served by the generic routes (ONBOARD-10, RECON-STAGE2
+ * R2): stage 2's setup connections and provisioning runs. Only bespoke, self-gated routes
+ * read or write them, and never through the generic apiHandlers. They also stay out of
+ * LIST_FILTERS and the backup (G.4).
+ */
+export const SERVER_ONLY_ENTITIES = [
+  'tool_connections',
+  'provisioning_runs',
+] as const satisfies readonly EntityName[];
+
+export type ServerOnlyEntityName = (typeof SERVER_ONLY_ENTITIES)[number];
+
+// Compile-time check: no entity is both served by the generic routes and server-only.
+const SERVER_ONLY_NOT_CRM: [Extract<ServerOnlyEntityName, CrmEntityName>] extends [never] ? true : never = true;
+void SERVER_ONLY_NOT_CRM;
+
+/** Entities the browser's generic store may address (everything not server-only). */
+export type BrowserEntityName = Exclude<EntityName, ServerOnlyEntityName>;
 
 /**
  * Server-side list filters a GET may use (`?<field>=<uuid>`), per entity: record field →

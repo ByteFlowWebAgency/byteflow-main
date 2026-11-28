@@ -1054,3 +1054,74 @@
 .planMain {
   min-width: 0;
 }
+
+/* ---- "how to do this" instructions (ONBOARD-10): checklist items and by-hand steps -- */
+
+.howTo {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.howTo summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.howTo summary:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.howToBy,
+.howToDone {
+  margin-top: 6px;
+}
+
+.howToBy strong,
+.howToDone strong {
+  color: var(--bf-color-fg);
+  font-weight: 600;
+}
+
+.howToSteps {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: decimal;
+}
+
+.howToSteps a {
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.howToSteps a:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.checklistAsideItem {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Visually hidden, still read by screen readers. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

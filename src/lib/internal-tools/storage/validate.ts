@@ -5,6 +5,9 @@
 
 import type { EntityName } from './types';
 import {
+  CONNECTABLE_TOOLS,
+  CONNECTION_STATUSES,
+  EXECUTOR_KEYS,
   ONBOARDING_STATUSES,
   PLAN_LOG_EVENTS,
   PLAN_STATUSES,
@@ -13,6 +16,11 @@ import {
   WORKFLOW_ITEM_KINDS,
   WORKFLOW_ITEM_SOURCES,
   WORKFLOW_ITEM_STATUSES,
+  RUN_LOG_EVENTS,
+  RUN_STATUSES,
+  STEP_RESULT_KEYS,
+  STEP_STATUSES,
+  type ExecutorKey,
 } from '@/lib/onboarding/types';
 
 const UUID_RE =
@@ -97,6 +105,67 @@ function hasDuplicates(values: unknown[]): boolean {
 }
 
 type Validator = (entity: Record<string, unknown>) => string | null;
+
+/** The first key not in `allowed`, or null. Stage 2 records reject unknown keys so nothing
+ * unexpected — a token above all — can ride along in their JSON (RECON-STAGE2 Q5). */
+function unknownKey(record: Record<string, unknown>, allowed: readonly string[]): string | null {
+  return Object.keys(record).find((k) => !allowed.includes(k)) ?? null;
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0;
+}
+
+/** Contentful ids (space, environment, app definition, content type): letters, digits, - . _ */
+const CONTENTFUL_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+/** GitHub logins: letters, digits and hyphens, not leading, at most 39 characters. Looser
+ * than today's sign-up rule on purpose (older accounts may have trailing or double
+ * hyphens); still path-safe. */
+export const GITHUB_LOGIN_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+/** GitHub repository names; "." and ".." are refused (they would rewrite an API path). */
+export const GITHUB_REPO_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
+/** Exactly what Date#toISOString() produces — so one approval instant has one spelling. */
+const STRICT_ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/** Credential-shaped text: GitHub tokens, Contentful PATs, PEM blocks, JWTs, bearer values. */
+const SECRET_SHAPE_RE =
+  /(gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}|CFPAT-[A-Za-z0-9_-]{10,}|-----BEGIN [A-Z ]*KEY-----|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|\bBearer\s+[A-Za-z0-9._-]{10,})/;
+
+/** The path of the first string anywhere in `value` that looks like a credential, or null.
+ * Server-only stage 2 records are scanned whole before they can be stored. */
+function secretShapedAt(value: unknown, path = ''): string | null {
+  if (typeof value === 'string') return SECRET_SHAPE_RE.test(value) ? path || '(value)' : null;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const found = secretShapedAt(value[i], `${path}[${i}]`);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (isRecord(value)) {
+    for (const [k, v] of Object.entries(value)) {
+      const found = secretShapedAt(v, path ? `${path}.${k}` : k);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** A step result value is an id, a name or a URL — short and plain. */
+function isResultValue(value: unknown): boolean {
+  if (typeof value === 'string') return value.length <= 2048;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value === 'boolean') return true;
+  return (
+    Array.isArray(value) &&
+    value.length <= 100 &&
+    value.every((v) => typeof v === 'string' && v.length <= 2048)
+  );
+}
+
+function isShortString(value: unknown, max: number): boolean {
+  return value === undefined || (typeof value === 'string' && value.length <= max);
+}
 
 const validators: Record<EntityName, Validator> = {
   organizations(e) {
@@ -288,9 +357,10 @@ const validators: Record<EntityName, Validator> = {
         !isOneOf(step.mode, TOOL_MODES) ||
         typeof step.touches !== 'string' ||
         typeof step.sensitive !== 'boolean' ||
-        typeof step.skipped !== 'boolean'
+        typeof step.skipped !== 'boolean' ||
+        !isOneOf(step.executor, EXECUTOR_KEYS)
       ) {
-        return 'every step needs id, toolId, action, mode, touches, sensitive and skipped';
+        return 'every step needs id, toolId, action, mode, touches, sensitive, skipped and a known executor';
       }
     }
     if (hasDuplicates(e.steps.map((s) => (s as Record<string, unknown>).id))) {
@@ -310,6 +380,152 @@ const validators: Record<EntityName, Validator> = {
       if (!isOneOf(entry.event, PLAN_LOG_EVENTS)) {
         return `log event must be one of: ${PLAN_LOG_EVENTS.join(', ')}`;
       }
+    }
+    if (!isIsoTimestamp(e.createdAt)) return 'createdAt must be an ISO timestamp';
+    if (!isIsoTimestamp(e.updatedAt)) return 'updatedAt must be an ISO timestamp';
+    return null;
+  },
+  tool_connections(e) {
+    const secret = secretShapedAt(e);
+    if (secret) return `${secret} looks like a credential, which is never stored`;
+    const bad = unknownKey(e, [
+      'id', 'onboardingId', 'toolId', 'status', 'account', 'connectedBy', 'connectedAt',
+      'revokedAt', 'revokedReason', 'createdAt', 'updatedAt',
+    ]);
+    if (bad) return `unknown field: ${bad}`;
+    if (!isUuid(e.onboardingId)) return 'onboardingId must be a uuid';
+    if (!isOneOf(e.toolId, CONNECTABLE_TOOLS)) {
+      return `toolId must be one of: ${CONNECTABLE_TOOLS.join(', ')}`;
+    }
+    if (!isOneOf(e.status, CONNECTION_STATUSES)) {
+      return `status must be one of: ${CONNECTION_STATUSES.join(', ')}`;
+    }
+    const a = e.account;
+    if (!isRecord(a) || a.kind !== e.toolId) return 'account must be an object whose kind matches toolId';
+    if (a.kind === 'github') {
+      const extra = unknownKey(a, ['kind', 'installationId', 'accountId', 'accountLogin']);
+      if (extra) return `unknown account field: ${extra}`;
+      if (!isPositiveInt(a.installationId) || !isPositiveInt(a.accountId)) {
+        return 'a GitHub account needs numeric installationId and accountId';
+      }
+      if (typeof a.accountLogin !== 'string' || !GITHUB_LOGIN_RE.test(a.accountLogin)) {
+        return 'accountLogin must be a GitHub organization login';
+      }
+    } else {
+      const extra = unknownKey(a, ['kind', 'spaceId', 'environmentId', 'appDefinitionId', 'label']);
+      if (extra) return `unknown account field: ${extra}`;
+      for (const field of ['spaceId', 'environmentId', 'appDefinitionId'] as const) {
+        const value = a[field];
+        if (typeof value !== 'string' || !CONTENTFUL_ID_RE.test(value)) return `${field} must be a Contentful id`;
+      }
+      if (!isShortString(a.label, 200)) return 'label must be a short string';
+    }
+    if (!isNonEmptyString(e.connectedBy) || !isShortString(e.connectedBy, 320)) return 'connectedBy is required (an email)';
+    if (!isIsoTimestamp(e.connectedAt)) return 'connectedAt must be an ISO timestamp';
+    if (!isOptionalIsoTimestamp(e.revokedAt)) return 'revokedAt must be an ISO timestamp';
+    if (!isShortString(e.revokedReason, 500)) return 'revokedReason must be a short string';
+    if (!isIsoTimestamp(e.createdAt)) return 'createdAt must be an ISO timestamp';
+    if (!isIsoTimestamp(e.updatedAt)) return 'updatedAt must be an ISO timestamp';
+    return null;
+  },
+  provisioning_runs(e) {
+    const secret = secretShapedAt(e);
+    if (secret) return `${secret} looks like a credential, which is never stored`;
+    const bad = unknownKey(e, [
+      'id', 'onboardingId', 'planId', 'approvedAt', 'approvedBy', 'basedOn', 'status', 'params',
+      'startedBy', 'startedAt', 'steps', 'log', 'createdAt', 'updatedAt',
+    ]);
+    if (bad) return `unknown field: ${bad}`;
+    if (!isUuid(e.onboardingId)) return 'onboardingId must be a uuid';
+    if (!isUuid(e.planId)) return 'planId must be a uuid';
+    if (typeof e.approvedAt !== 'string' || !STRICT_ISO_RE.test(e.approvedAt)) {
+      return 'approvedAt must be the plan approval time exactly (YYYY-MM-DDTHH:MM:SS.mmmZ)';
+    }
+    if (!isNonEmptyString(e.approvedBy) || !isShortString(e.approvedBy, 320)) return 'approvedBy is required (an email)';
+    if (typeof e.basedOn !== 'string' || e.basedOn.length > 4096) return 'basedOn must be a string';
+    if (!isOneOf(e.status, RUN_STATUSES)) return `status must be one of: ${RUN_STATUSES.join(', ')}`;
+    if (e.params !== undefined) {
+      const p = e.params;
+      if (!isRecord(p) || unknownKey(p, ['github', 'contentful'])) return 'params may hold only github and contentful';
+      if (p.github !== undefined) {
+        const g = p.github;
+        if (!isRecord(g) || unknownKey(g, ['repoName', 'collaborators', 'permission'])) return 'params.github is malformed';
+        if (typeof g.repoName !== 'string' || !GITHUB_REPO_RE.test(g.repoName)) {
+          return 'params.github.repoName must be a valid repository name';
+        }
+        if (
+          !Array.isArray(g.collaborators) ||
+          g.collaborators.length === 0 ||
+          !g.collaborators.every((c) => typeof c === 'string' && GITHUB_LOGIN_RE.test(c)) ||
+          hasDuplicates(g.collaborators.map((c) => String(c).toLowerCase()))
+        ) {
+          return 'params.github.collaborators must be one or more distinct GitHub usernames';
+        }
+        if (g.permission !== 'push') return 'params.github.permission must be push';
+      }
+      if (p.contentful !== undefined) {
+        const c = p.contentful;
+        if (!isRecord(c) || unknownKey(c, ['modelVersion', 'contentTypeIds'])) return 'params.contentful is malformed';
+        if (!isNonEmptyString(c.modelVersion) || !isShortString(c.modelVersion, 64)) {
+          return 'params.contentful.modelVersion is required';
+        }
+        if (
+          !Array.isArray(c.contentTypeIds) ||
+          !c.contentTypeIds.every((id) => typeof id === 'string' && CONTENTFUL_ID_RE.test(id))
+        ) {
+          return 'params.contentful.contentTypeIds must be Contentful ids';
+        }
+      }
+    }
+    if (!isOptionalString(e.startedBy) || !isShortString(e.startedBy ?? undefined, 320)) return 'startedBy must be an email';
+    if (!isOptionalIsoTimestamp(e.startedAt)) return 'startedAt must be an ISO timestamp';
+    if (!Array.isArray(e.steps)) return 'steps must be an array';
+    for (const step of e.steps) {
+      if (!isRecord(step)) return 'every step must be an object';
+      const extra = unknownKey(step, [
+        'stepId', 'executor', 'status', 'attempts', 'startedAt', 'finishedAt', 'result', 'adopted',
+        'error', 'notBefore', 'doneBy',
+      ]);
+      if (extra) return `unknown step field: ${extra}`;
+      if (!isNonEmptyString(step.stepId)) return 'every step needs a stepId';
+      if (!isOneOf(step.executor, EXECUTOR_KEYS)) return 'every step needs a known executor';
+      if (!isOneOf(step.status, STEP_STATUSES)) return `step status must be one of: ${STEP_STATUSES.join(', ')}`;
+      if (!isFiniteNumber(step.attempts) || !Number.isInteger(step.attempts) || step.attempts < 0) {
+        return 'step attempts must be a whole number';
+      }
+      if (
+        !isOptionalIsoTimestamp(step.startedAt) ||
+        !isOptionalIsoTimestamp(step.finishedAt) ||
+        !isOptionalIsoTimestamp(step.notBefore)
+      ) {
+        return 'step timestamps must be ISO timestamps';
+      }
+      if (step.result !== undefined) {
+        const allowed = STEP_RESULT_KEYS[step.executor as ExecutorKey];
+        if (!isRecord(step.result) || !Object.values(step.result).every(isResultValue)) {
+          return 'step result must hold short ids, names and URLs only';
+        }
+        const extraKey = unknownKey(step.result, allowed);
+        if (extraKey) return `step result key not allowed for ${step.executor}: ${extraKey}`;
+      }
+      if (!isOptionalBoolean(step.adopted)) return 'step adopted must be a boolean';
+      if (!isShortString(step.error, 1000)) return 'step error must be a short string';
+      if (!isOptionalString(step.doneBy) || !isShortString(step.doneBy ?? undefined, 320)) return 'step doneBy must be an email';
+    }
+    if (hasDuplicates(e.steps.map((s) => (s as Record<string, unknown>).stepId))) {
+      return 'step ids must not repeat';
+    }
+    if (!Array.isArray(e.log)) return 'log must be an array';
+    for (const entry of e.log) {
+      if (!isRecord(entry) || !isIsoTimestamp(entry.at) || !isNonEmptyString(entry.actor)) {
+        return 'every log entry needs an ISO timestamp and an actor';
+      }
+      if (!isOneOf(entry.event, RUN_LOG_EVENTS)) return `log event must be one of: ${RUN_LOG_EVENTS.join(', ')}`;
+      if (!isShortString(entry.actor, 320) || !isShortString(entry.stepId, 200)) return 'log actor and stepId must be short strings';
+      if (unknownKey(entry, ['at', 'event', 'actor', 'stepId', 'detail'])) {
+        return 'log entries hold at, event, actor, stepId and detail only';
+      }
+      if (!isShortString(entry.detail, 1000)) return 'log detail must be a short string';
     }
     if (!isIsoTimestamp(e.createdAt)) return 'createdAt must be an ISO timestamp';
     if (!isIsoTimestamp(e.updatedAt)) return 'updatedAt must be an ISO timestamp';

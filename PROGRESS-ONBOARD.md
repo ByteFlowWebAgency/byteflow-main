@@ -11,6 +11,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 6 | `ONBOARD-06-DOCUMENTS.md` | ✅ Complete |
 | 7 | `ONBOARD-07-PLAN-PREVIEW.md` | ✅ Complete. **Stage 1 is done.** |
 | 9 | `ONBOARD-09-STAGE2-RECON.md` | ✅ Complete (`RECON-STAGE2.md`) |
+| 10 | `ONBOARD-10-REGISTRY-DATA.md` | ✅ Complete. Migration on the **local stack only**; live commands for Tyrone below |
 
 Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
@@ -929,3 +930,138 @@ Deliverable: `RECON-STAGE2.md`. It holds the summary, decisions R1–R10, the da
   - this branch is 13 ahead of `main` and 7 behind, with 6 conflicting files;
   - its compose file must not replace `main`'s on the droplet.
 
+---
+
+## Phase 10: Registry rewrite and stage 2 data layer
+
+No outbound calls, no provisioners, no executor. Everything below ran on the local stack.
+
+### What changed
+
+- **Registry** (`src/lib/onboarding/tools.ts`), per `ONBOARD-08` §Registry:
+  - Figma is now `manual` and Contentful `assisted`.
+  - New actions: `github.accept-invites`, and `contentful.client-account`, `client-space`, `api-keys` and `invite-team`. `contentful.create-account` was replaced.
+  - New fields on `PlanActionDef`:
+    - `executor`, from a closed `EXECUTOR_KEYS` list in `types.ts`;
+    - `needs` (Claude Code's briefing files need GitHub), with a compile-time check that each entry names a real tool;
+    - `howTo`, required on every action.
+  - The `howTo` text is `ONBOARD-08` §Manual checklist with the recon's menu-path corrections (`RECON-STAGE2.md` Q6). `getPlanAction` resolves a step id or a checklist key.
+- **Step rule** (`plan.ts`; the rule is documented at the top of the file).
+  - An action is a step only if all of these hold: its mode isn't manual, it isn't humanOnly, it has an executor, and every tool it `needs` is selected.
+  - A step that needs other tools is stable-sorted after every step of those tools.
+  - `PlanStep` gains `executor`, and `stepsMatchRegistry` compares it.
+- **Fingerprint.** `toolsFingerprint` now hashes only the runtime fields: `key`, `action`, `touches`, `sensitive`, `humanOnly`, `executor` and `needs`. Editing `howTo` never withdraws an approval.
+- **Instructions in the UI.**
+  - `howto.ts` fills the `{{client}}`, `{{org}}`, `{{repo}}`, `{{developers}}` and `{{space}}` placeholders. Values it doesn't know show as visible `[placeholders]`.
+  - `HowToDetails.tsx` is a collapsed "How to do this" `<details>`. It's on every checklist item in the Workflow's "Tool setup checklist" (through `renderExtra`) and in the Plan tab's checklist list.
+  - The group hint now reads "Steps a person does, from the setup plan. Open one to see how."
+- **Data layer.**
+  - `tool_connections` and `provisioning_runs` are new `EntityName`s, listed in a new `SERVER_ONLY_ENTITIES`.
+  - A compile-time check keeps them out of `CRM_ENTITIES`. `createStore` and the backup take `BrowserEntityName`, so browser code can't name them.
+  - Their extracted columns are in `server.ts`.
+  - Their validators **reject unknown keys** at every level (record, account, step, log entry, params). They limit step results to short ids, names and URLs, and allow only the collaborators and permission `push` in params.
+  - `setup_plans` steps now need a known `executor`.
+- **Migration** `supabase/migrations/20261128200000_onboarding_stage2.sql`:
+  - `tool_connections`, unique on `(onboarding_id, tool_id)`;
+  - `provisioning_runs`, unique on `(onboarding_id, approved_at)`;
+  - `onboarding_step_locks` (R1).
+  
+  All three cascade from `onboardings`, have RLS enabled with zero policies, and use the same grant/revoke block. There's no secrets table.
+- **Route.** `GET /api/onboarding/connections?onboardingId=` is self-gated and returns status and a label only.
+- **Delete dialog.** It now also says that setup connections and run history are deleted, and that nothing in the client's own accounts is.
+- **`.env.example`.** Every `ONBOARDING_*` variable is documented without values: where it's set (the droplet's `.env`, then `docker compose up -d`), the base64 PEM encoding commands, and that each one fails closed.
+- **`tsconfig.json`** now excludes `docs/`. That folder is gitignored and now holds the QA scripts (R9), which would otherwise be type-checked by `tsc` and `next build`.
+
+### Gate evidence
+
+- **Lint, typecheck and build.**
+  - `next lint` on every changed file: no warnings or errors.
+  - `tsc --noEmit`: clean.
+  - `next build`: exit 0, with `/api/onboarding/connections` listed.
+- **Engine** (`docs/onboarding-qa/scripts/phase10-engine.ts`): **54 / 54 passed**, including the 12 review checks below. It covers:
+  - GitHub + Contentful + Figma + Paper + Claude Code give **exactly** the 4 steps and 11 checklist items in `ONBOARD-08`, in order;
+  - Claude Code without GitHub makes `briefing-files` a checklist item;
+  - an automated-mode action with no executor is a checklist item;
+  - a manual tool has no steps;
+  - a `needs` step follows GitHub's steps whatever the tool order;
+  - 3 runs give deep-equal results;
+  - Paper is never a step;
+  - every action has `howTo` with who, steps and a "done when";
+  - a `howTo`-only edit leaves `basedOn` unchanged, while an action-text edit or a removed executor changes it;
+  - a stage 1 approved plan is not valid and syncs back to draft with `invalidated`;
+  - validators: a `token` field anywhere is refused, collaborators must be chosen, and admin permission is refused.
+- **Database, local stack** (`phase10-db.ts` through `run-local.sh`, which refuses any URL but `127.0.0.1:54321`): **15 / 15 passed**.
+  - `saveEntity` itself refuses a credential-shaped value or an unknown field, and writes nothing.
+  - A round trip through `server.ts` for both entities.
+  - The unique keys refuse duplicates.
+  - The anon key gets **`42501`** on all three tables.
+  - Deleting the onboarding cascades.
+  - `pg_policies`: **0 rows**. RLS is on for all three.
+  - Re-applying the migration gives only `already exists, skipping` notices.
+- **Routes and browser** (`phase10-browser.mjs`, Edge, outbound-blocked dev server): **23 / 23 passed**, before and after the review fixes.
+  - `GET` list, `GET` by id, `PUT`, `POST` and `DELETE` on `/api/crm/tool_connections` and `/api/crm/provisioning_runs` all return **404**.
+  - The connections route returns 401 without a session, 400 for a bad id, and 200 `[]`.
+  - The Plan tab shows 4 steps in order and 11 checklist items, each with "How to do this".
+  - The GitHub install instructions cover the one-repository rule (R7). The Figma instructions are filled with the client's name. The Claude Code link goes to the official quickstart.
+  - The Workflow's checklist shows 11 items with instructions.
+  - A plan approved under the stage 1 registry, written straight into the local database, opens as **draft**. "Approval withdrawn" and the rebuild message show, and it's stored back with `invalidated` and executors.
+  - The delete-dialog text is correct.
+- **No outbound calls.**
+  - Command: `grep -rniE "fetch\(|axios|XMLHttpRequest|node:https?|from 'https?'|undici|api\.github|octokit|api\.contentful|api\.figma|anthropic|WebSocket|EventSource|sendBeacon" src/lib/onboarding src/components/internal-tools/onboarding src/app/api/onboarding "src/app/internal/(protected)/onboarding"`. Result: no matches (exit 1).
+  - Browser: no request left localhost.
+  - Server blocker: the only attempts were the known pre-existing `cdn.contentful.com` calls from the layout's `getServiceOptions` (recorded in phase 7). None went to a setup vendor API.
+
+### Stage 1 suites after the registry change
+
+| Suite | Result | What changed in it, and why |
+| --- | --- | --- |
+| Phase 3 API | 68 / 68 | Its fixture plan step gained `executor: 'github.create-repo'`, because the validator now requires one. |
+| Phase 4 browser | All functional checks pass (`SKIP_SHOTS=1`) | **The screenshot loop crashes headless Edge 158 on this machine.** It reproduced on the onboarding list and the CRM list, pages phase 10 didn't change, after about 13 navigations with full-page screenshots and no page errors. A one-time retry for `ERR_ABORTED` was added, and `SKIP_SHOTS=1` skips the loop; with it skipped, the two layout checks are vacuous. **Re-run the layout screenshots on a stable browser before relying on them.** |
+| Phase 5 browser / review / API / engine | All pass | — |
+| Phase 6 browser | All pass | — |
+| Phase 7 engine | All pass | Contentful now has only `import-model` as a step, and Figma has none. The checklist set grows from 4 to 10 items. The tamper test moved from the removed `contentful.create-account` to `github.create-repo`. The R3 injected action gained an executor, since without one it's a checklist item. |
+| Phase 7 guards | All pass | The stale-write and tamper tests moved from `figma.create-file` and `contentful.create-account` to `contentful.import-model` and `github.create-repo`. |
+| Phase 7 browser (network blocked) | All pass | 6 steps become 3; Contentful mode shows Assisted with no Figma step; the checklist set is 10; removing a step leaves 2. |
+
+### Decisions taken under "keep going"
+
+- **`howTo` is stored with `{{token}}` placeholders and filled only when displayed.** Unknown values render as visible `[placeholders]`, so nothing is invented.
+- **Old onboardings keep their snapshotted modes** (for example Figma `assisted`) until they're next saved, when the save re-snapshots them from the registry. The step rule no longer depends on that: an action without an executor is a checklist item whatever the mode.
+- **QA scripts live in `docs/onboarding-qa/scripts/`** (gitignored, R9), so `tsconfig.json` excludes `docs/`.
+- **The local test database was briefly unavailable.** Docker Desktop had stopped and was restarted locally; the local Supabase containers came back on their own.
+
+### Adversarial review: findings and what was done
+
+A separate reviewer read the diff cold. There were no crash bugs. Findings, all fixed unless noted:
+
+1. **The new validators never ran.** `saveEntity` didn't validate, and the server-only entities never pass through the generic handlers. **Fixed:** `server.ts` now validates `SERVER_ONLY_ENTITIES` on every `saveEntity` and `saveEntities` call and throws `InvalidRecordError` without writing. The generic `apiHandlers` now take `BrowserEntityName`, so they can't be handed a server-only entity.
+2. **A token could still be stored** under an arbitrary step-result key, or in long free-text fields. **Fixed:**
+   - result keys are restricted per executor (`STEP_RESULT_KEYS` in `types.ts`);
+   - every string in a server-only record is scanned for credential shapes (`gh*_`, `github_pat_`, `CFPAT-`, PEM blocks, JWTs, bearer values);
+   - email and identifier fields are capped in length.
+3. **Step order and dependencies weren't enforced at approval.** **Fixed:**
+   - `stepsMatchRegistry` now requires the stored steps to keep the registry's relative order;
+   - the new `stepDependencies` covers the earlier steps of the same tool plus the steps of every tool in `needs`;
+   - `approvalProblems` refuses a plan in which a step that will run relies on one that was removed or skipped.
+4. **Smaller items:**
+   - **Fixed:**
+     - repository names `.` and `..` are refused;
+     - the GitHub login pattern is relaxed to letters, digits and hyphens, not leading, which is still path-safe;
+     - `rank` keeps a `needs` step in place when its tool already comes after what it needs;
+     - a run's `approvedAt` must use the exact `toISOString` spelling;
+     - "How to do this" links only URLs written in the registry, so a client name that is a URL never becomes a link, and trailing punctuation is trimmed;
+     - each disclosure has a visually hidden item title for screen readers;
+     - `.env.example` wording is fixed, and the PowerShell command uses `Resolve-Path`.
+   - **"Outside production" is now an explicit flag:** `ONBOARDING_ALLOW_CLIENT_ACCOUNTS=true`, set on the live droplet only. Anywhere else, only sandbox accounts can be touched. `NODE_ENV` isn't used, because it is `production` under any `next start`. S2.13 in `ONBOARD-08` and phases 11 and 14 were updated to match.
+   - **Not changed:** an onboarding saved before phase 10 keeps its old snapshotted modes until it's next saved. That save withdraws an approval made in between, even when the steps are the same. This is a one-time effect of the existing fingerprint design and is acceptable.
+
+### To apply to the live project (Tyrone only; not run)
+
+From the repo root, with the Supabase CLI linked to the live project:
+
+```
+npx supabase@3.4.0 db push --dry-run   # should list only 20261128200000_onboarding_stage2.sql
+npx supabase@3.4.0 db push
+```
+
+Nothing in phase 10 needs it live yet: no code writes the new tables until phase 11. Apply it together with the deploy that ships phase 11 or later.

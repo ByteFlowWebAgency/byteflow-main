@@ -88,7 +88,7 @@ export function checklistGroups(items: WorkflowItem[]): WorkflowGroup[] {
     {
       id: 'checklist',
       title: 'Tool setup checklist',
-      hint: 'Manual steps from the setup plan — the app does not do these.',
+      hint: 'Steps a person does, from the setup plan. Open one to see how.',
       items: checklist,
       phaseOrder: [],
     },
