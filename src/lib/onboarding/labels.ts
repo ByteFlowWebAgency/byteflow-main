@@ -2,6 +2,9 @@
 
 import type {
   OnboardingStatus,
+  RunLogEvent,
+  RunStatus,
+  StepStatus,
   ServiceId,
   ToolMode,
   WorkflowItemKind,
@@ -59,4 +62,39 @@ export const ITEM_KIND_LABELS: Record<WorkflowItemKind, string> = {
   document: 'Document',
   task: 'Task',
   meeting: 'Meeting',
+};
+
+/** Setup run step states (stage 2), shown on the Setup panel. */
+export const STEP_STATUS_LABELS: Record<StepStatus, string> = {
+  pending: 'Not started',
+  skipped: 'Skipped in review',
+  succeeded: 'Done',
+  retryable: 'Failed — can retry',
+  failed: 'Failed',
+  blocked: 'Blocked — needs a person',
+  'done-by-hand': 'Done by hand',
+  'by-hand-required': 'Do by hand',
+};
+
+export const RUN_STATUS_LABELS: Record<RunStatus, string> = {
+  ready: 'Ready to start',
+  active: 'In progress',
+  complete: 'Complete',
+  stopped: 'Stopped',
+  superseded: 'Replaced by a newer approval',
+};
+
+export const RUN_EVENT_LABELS: Record<RunLogEvent, string> = {
+  created: 'Run created',
+  started: 'Setup started',
+  attempt: 'Attempt',
+  succeeded: 'Done',
+  adopted: 'Adopted existing',
+  retryable: 'Failed (retryable)',
+  failed: 'Failed',
+  blocked: 'Blocked',
+  'by-hand': 'Done by hand',
+  stopped: 'Stopped',
+  superseded: 'Replaced',
+  completed: 'Complete',
 };

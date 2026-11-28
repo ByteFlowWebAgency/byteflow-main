@@ -1,9 +1,10 @@
 'use client';
 
-// The approve-the-plan screen (ONBOARD-07), built as a DRY RUN: it shows exactly what
-// stage 2 would do for the selected tools, lets Tyrone remove or skip steps (nothing else
-// is editable), requires an explicit confirmation for every flagged step, and stores the
-// approval. Approving executes nothing and contacts no third-party service.
+// The approve-the-plan screen (ONBOARD-07): it shows exactly what setup would do for the
+// selected tools, lets Tyrone remove or skip steps (nothing else is editable), requires an
+// explicit confirmation for every flagged step, and stores the approval. Approving executes
+// nothing and contacts no third-party service; once approved, the Setup panel (ONBOARD-11)
+// runs steps only on an explicit Start setup / Retry, or records them done by hand.
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import { approveSetupPlan } from '@/lib/internal-tools/storage/client';
@@ -20,6 +21,7 @@ import { getTool } from '@/lib/onboarding/tools';
 import type { Onboarding, PlanLogEntry, SetupPlan } from '@/lib/onboarding/types';
 import ModeBadge from './ModeBadge';
 import HowToDetails from './HowToDetails';
+import SetupPanel from './SetupPanel';
 import type { HowToValues } from '@/lib/onboarding/howto';
 import { errorMessage, savePlan } from './stores';
 import styles from './onboarding.module.css';
@@ -133,8 +135,9 @@ export default function PlanReview({
         )}
       </div>
       <p className={`${styles.notice} ${styles.spacedBottom}`}>
-        Dry run. This is what stage 2 <em>would</em> set up for the selected tools. Approving
-        only stores the plan: nothing is executed and no third-party service is contacted.
+        This is what setup will do for the selected tools. Approving only stores the plan and
+        prepares a setup run: nothing is executed and no third-party service is contacted.
+        Nothing runs until you press <em>Start setup</em>, and every step can be done by hand.
       </p>
 
       {error && (
@@ -165,6 +168,16 @@ export default function PlanReview({
               Approved by {plan.approvedBy} on {plan.approvedAt ? when(plan.approvedAt) : '—'}. Changing
               the onboarding&apos;s tools withdraws the approval.
             </p>
+          )}
+          {/* Approved: the run. Approval withdrawn: what the stopped run already did. */}
+          {(plan.status === 'approved' || plan.log.some((e) => e.event === 'approved')) && (
+            <SetupPanel
+              onboardingId={onboarding.id}
+              plan={plan}
+              howToValues={howToValues}
+              disabled={locked}
+              onBusyChange={onBusyChange}
+            />
           )}
 
           <div className={styles.planGrid}>

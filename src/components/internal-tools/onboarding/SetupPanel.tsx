@@ -1,0 +1,304 @@
+'use client';
+
+// The Setup panel (ONBOARD-11 task 6), on the Plan tab once the plan is approved. It shows
+// the run for this approval: each step's status, attempts, result links and error; Retry;
+// Start setup (runs the steps in order from the browser, one request per step, stopping at
+// the first step that doesn't finish); and, for every open step, "Do it by hand" with the
+// step's instructions and "Mark done by hand" (S2.15). When automatic setup isn't available
+// on this server or to this user, it says so and the plan is a checklist.
+
+import { useCallback, useEffect, useState } from 'react';
+import ConfirmDialog from '@/components/internal-tools/ConfirmDialog';
+import { fetchProvisioning, postProvisioning } from '@/lib/internal-tools/storage/client';
+import type { HowToValues } from '@/lib/onboarding/howto';
+import { RUN_EVENT_LABELS, RUN_STATUS_LABELS, STEP_STATUS_LABELS } from '@/lib/onboarding/labels';
+import type { ProvisionView, StepView } from '@/lib/onboarding/provision/executor';
+import { FINISHED } from '@/lib/onboarding/run';
+import type { SetupPlan } from '@/lib/onboarding/types';
+import HowToDetails from './HowToDetails';
+import { errorMessage } from './stores';
+import styles from './onboarding.module.css';
+
+const RUNNABLE = new Set(['pending', 'retryable', 'failed', 'blocked']);
+
+const AVAILABILITY_TEXT = {
+  off: 'Automatic setup is off on this server. Finish the steps by hand below — each one has instructions.',
+  'not-allowed': 'You aren’t on the list of people who can run automatic setup. Finish the steps by hand below, or ask Tyrone.',
+  'not-configured': 'Automatic setup isn’t configured on this server yet. Finish the steps by hand below — each one has instructions.',
+} as const;
+
+function when(iso: string) {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/** The first unfinished step, if the app may run it now (else null: a person must act). */
+function nextRunnable(view: ProvisionView): StepView | null {
+  const next = view.run?.steps.find((s) => !FINISHED.includes(s.status));
+  if (!next || !RUNNABLE.has(next.status) || !next.provisioner || next.waitingFor) return null;
+  if (next.status === 'retryable' && next.notBefore && next.notBefore > new Date().toISOString()) return null;
+  return next;
+}
+
+function resultLinks(step: StepView) {
+  const r = step.result ?? {};
+  const links: { href: string; label: string }[] = [];
+  for (const [key, label] of [['htmlUrl', 'Open repository'], ['commitUrl', 'Open commit']] as const) {
+    const v = r[key];
+    if (typeof v === 'string' && v.startsWith('https://')) links.push({ href: v, label });
+  }
+  return links;
+}
+
+export default function SetupPanel({
+  onboardingId,
+  plan,
+  howToValues,
+  disabled,
+  onBusyChange,
+}: {
+  onboardingId: string;
+  plan: SetupPlan;
+  howToValues: HowToValues;
+  /** Another write on the page is in flight. */
+  disabled: boolean;
+  onBusyChange?: (delta: 1 | -1) => void;
+}) {
+  const [data, setData] = useState<ProvisionView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [working, setWorking] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<null | { kind: 'start' } | { kind: 'by-hand'; stepId: string }>(null);
+
+  const titleOf = (stepId: string) => plan.steps.find((s) => s.id === stepId)?.action ?? stepId;
+
+  const refresh = useCallback(async () => {
+    try {
+      setData(await fetchProvisioning<ProvisionView>(onboardingId));
+      setError(null);
+    } catch (e) {
+      setError(errorMessage(e, 'Could not load the setup run.'));
+    }
+  }, [onboardingId]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh, plan.approvedAt, plan.status]);
+
+  // While another tab or person holds the step lock, re-check every few seconds.
+  useEffect(() => {
+    if (!data?.busy || working) return;
+    const timer = setTimeout(() => void refresh(), 3000);
+    return () => clearTimeout(timer);
+  }, [data, working, refresh]);
+
+  /** Run one write; keeps the page's write interlock while it is in flight. */
+  async function act(label: string, body: Parameters<typeof postProvisioning>[0]): Promise<ProvisionView | null> {
+    setWorking(label);
+    onBusyChange?.(1);
+    try {
+      const next = await postProvisioning<ProvisionView>(body);
+      setData(next);
+      setError(null);
+      return next;
+    } catch (e) {
+      setError(errorMessage(e, 'The request failed.'));
+      await refresh();
+      return null;
+    } finally {
+      onBusyChange?.(-1);
+      setWorking(null);
+    }
+  }
+
+  /** Run steps in order from `view`, one request each, until one doesn't finish. */
+  async function runOn(view: ProvisionView | null) {
+    while (view?.run && view.run.status === 'active') {
+      const next = nextRunnable(view);
+      if (!next) break;
+      view = await act(next.stepId, { action: 'run', onboardingId, stepId: next.stepId });
+      const after = view?.run?.steps.find((s) => s.stepId === next.stepId);
+      if (!after || after.status !== 'succeeded') break;
+    }
+  }
+
+  /** Start setup, then run steps in order. */
+  async function startAndRun() {
+    await runOn(await act('start', { action: 'start', onboardingId, params: {} }));
+  }
+
+  /** Retry one step; if it succeeds, carry on with the steps after it. */
+  async function retry(stepId: string) {
+    const view = await act(stepId, { action: 'run', onboardingId, stepId });
+    if (view?.run?.steps.find((s) => s.stepId === stepId)?.status === 'succeeded') await runOn(view);
+  }
+
+  if (!data) {
+    if (plan.status !== 'approved') return null;
+    return (
+      <div className={styles.planAsideCard} aria-label="Setup">
+        <h3 className={styles.phaseTitle}>Setup</h3>
+        <p className={styles.toolNote}>{error ?? 'Loading setup…'}</p>
+      </div>
+    );
+  }
+
+  const { run, availability } = data;
+  const busy = disabled || working !== null || data.busy;
+  const automatic = availability.automatic;
+  // A withdrawn approval: show only what the stopped run already did (if anything).
+  if (!data.approved && run?.status !== 'stopped') return null;
+  const canContinue = automatic && run?.status === 'active' && nextRunnable(data) !== null && working === null;
+
+  return (
+    <section className={styles.setupPanel} aria-label="Setup">
+      <div className={styles.setupHeader}>
+        <h3 className={styles.phaseTitle}>Setup</h3>
+        {run && <span className={`${styles.badge} ${styles.badgeNeutral}`}>{RUN_STATUS_LABELS[run.status]}</span>}
+      </div>
+
+      {!automatic && <p className={`${styles.notice} ${styles.spacedBottom}`} role="status">{AVAILABILITY_TEXT[availability.reason]}</p>}
+      {error && <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`} role="alert">{error}</p>}
+      {data.busy && !working && (
+        <p className={`${styles.notice} ${styles.spacedBottom}`} role="status">
+          A setup step is running right now (another tab or person). This updates by itself.{' '}
+          <button type="button" className={styles.ghostButton} onClick={() => void refresh()}>Refresh</button>
+        </p>
+      )}
+
+      {!run ? (
+        <p className={styles.toolNote}>
+          {data.approved ? 'Preparing the setup run…' : 'The plan isn’t approved (or changed since it was approved), so nothing can run. Review and approve it again.'}
+        </p>
+      ) : (
+        <>
+          {run.status === 'ready' && automatic && (
+            <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => setConfirm({ kind: 'start' })}>
+              {working === 'start' ? 'Starting…' : 'Start setup'}
+            </button>
+          )}
+          {canContinue && (
+            <button type="button" className={styles.primaryButton} disabled={busy} onClick={() => void runOn(data)}>
+              Continue setup
+            </button>
+          )}
+          {run.status === 'complete' && <p className={styles.notice} role="status">Every step is done.</p>}
+
+          <ol className={styles.itemList} aria-label="Setup steps">
+            {run.steps.map((step, i) => {
+              const open = !FINISHED.includes(step.status);
+              const canRetry =
+                automatic && run.status === 'active' && step.provisioner && !step.waitingFor && step.attempts > 0 && RUNNABLE.has(step.status);
+              const tooSoon = step.status === 'retryable' && Boolean(step.notBefore) && step.notBefore! > new Date().toISOString();
+              return (
+                <li key={step.stepId} className={styles.setupStep}>
+                  <div className={styles.setupStepHead}>
+                    <span className={styles.toolNote}>{String(i + 1).padStart(2, '0')}</span>
+                    <strong className={styles.toolName}>{titleOf(step.stepId)}</strong>
+                    <span className={`${styles.badge} ${step.status === 'succeeded' || step.status === 'done-by-hand' ? styles.badgeAutomated : styles.badgeNeutral}`}>
+                      {STEP_STATUS_LABELS[step.status]}
+                    </span>
+                  </div>
+                  <div className={styles.setupStepMeta}>
+                    {step.attempts > 0 && <span>Attempts: {step.attempts}</span>}
+                    {step.adopted && <span>Already existed — adopted, nothing recreated.</span>}
+                    {step.doneBy && <span>Marked done by {step.doneBy}</span>}
+                    {resultLinks(step).map((l) => (
+                      <a key={l.href} className={styles.inlineLink} href={l.href} target="_blank" rel="noreferrer noopener">{l.label}</a>
+                    ))}
+                  </div>
+                  {step.error && <p className={`${styles.toolNote} ${styles.setupError}`}>{step.error}</p>}
+                  {step.notBefore && step.status === 'retryable' && <p className={styles.toolNote}>Retry allowed after {when(step.notBefore)}.</p>}
+                  {open && step.waitingFor && automatic && <p className={styles.toolNote}>{step.waitingFor}</p>}
+                  {open && automatic && run.status !== 'stopped' && !step.provisioner && step.status !== 'by-hand-required' && (
+                    <p className={styles.toolNote}>This step can’t run automatically on this server yet — do it by hand.</p>
+                  )}
+                  {canRetry && (
+                    <button
+                      type="button"
+                      className={styles.ghostButton}
+                      disabled={busy || tooSoon}
+                      aria-label={`Retry: ${titleOf(step.stepId)}`}
+                      onClick={() => void retry(step.stepId)}
+                    >
+                      {working === step.stepId ? 'Retrying…' : 'Retry'}
+                    </button>
+                  )}
+                  {open && (run.status === 'ready' || run.status === 'active') && (
+                    <div className={styles.setupByHand}>
+                      <HowToDetails id={step.stepId} label={titleOf(step.stepId)} values={howToValues} summary="Do it by hand" open={!automatic || step.status === 'by-hand-required'} />
+                      <button
+                        type="button"
+                        className={styles.ghostButton}
+                        disabled={busy}
+                        aria-label={`Mark done by hand: ${titleOf(step.stepId)}`}
+                        onClick={() => setConfirm({ kind: 'by-hand', stepId: step.stepId })}
+                      >
+                        Mark done by hand
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+
+          {run.status === 'stopped' && (
+            <p className={`${styles.notice} ${styles.noticeWarning}`} role="status">
+              This run stopped because the plan changed after approval. Steps already done keep their results
+              {run.steps.some((s) => s.status === 'succeeded') ? ` (${run.steps.filter((s) => s.status === 'succeeded').map((s) => titleOf(s.stepId)).join('; ')})` : ''}.
+              Approve the plan again to continue; existing results are checked and adopted, not recreated.
+            </p>
+          )}
+
+          <details className={styles.howTo}>
+            <summary>Setup log ({run.log.length})</summary>
+            <ol className={styles.auditLog} aria-label="Setup log">
+              {run.log.map((entry, i) => (
+                <li key={`${entry.at}-${i}`}>
+                  <time dateTime={entry.at}>{when(entry.at)}</time>
+                  <strong>{RUN_EVENT_LABELS[entry.event]}</strong>
+                  {entry.stepId && <span>{titleOf(entry.stepId)}</span>}
+                  <span>by {entry.actor}</span>
+                  {entry.detail && <span className={styles.toolNote}>— {entry.detail}</span>}
+                </li>
+              ))}
+            </ol>
+          </details>
+          {data.history.length > 0 && (
+            <p className={styles.toolNote}>
+              Earlier runs: {data.history.map((h) => `${RUN_STATUS_LABELS[h.status].toLowerCase()} (${h.succeeded} done)`).join(', ')}.
+            </p>
+          )}
+        </>
+      )}
+
+      {confirm?.kind === 'start' && run && (
+        <ConfirmDialog
+          title="Start setup?"
+          body={`These steps will run in order in the client's own accounts: ${run.steps
+            .filter((s) => s.status !== 'skipped')
+            .map((s, i) => `(${i + 1}) ${titleOf(s.stepId)}`)
+            .join('; ')}. Nothing is ever deleted, and each step checks what already exists first.`}
+          confirmLabel="Start setup"
+          onCancel={() => setConfirm(null)}
+          onConfirm={async () => {
+            setConfirm(null);
+            await startAndRun();
+          }}
+        />
+      )}
+      {confirm?.kind === 'by-hand' && (
+        <ConfirmDialog
+          title="Mark this step done by hand?"
+          body={`“${titleOf(confirm.stepId)}” will be recorded as done by you, with the time. The app won’t run it. Steps that rely on it will need to be done by hand too.`}
+          confirmLabel="Mark done by hand"
+          onCancel={() => setConfirm(null)}
+          onConfirm={async () => {
+            const stepId = confirm.stepId;
+            setConfirm(null);
+            await act(stepId, { action: 'by-hand', onboardingId, stepId });
+          }}
+        />
+      )}
+    </section>
+  );
+}

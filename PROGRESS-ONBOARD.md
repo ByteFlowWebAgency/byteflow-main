@@ -12,6 +12,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 7 | `ONBOARD-07-PLAN-PREVIEW.md` | ✅ Complete. **Stage 1 is done.** |
 | 9 | `ONBOARD-09-STAGE2-RECON.md` | ✅ Complete (`RECON-STAGE2.md`) |
 | 10 | `ONBOARD-10-REGISTRY-DATA.md` | ✅ Complete. Migration on the **local stack only**; live commands for Tyrone below |
+| 11 | `ONBOARD-11-EXECUTOR.md` | ✅ Complete (fake provisioners; no outbound calls) |
 
 Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
@@ -1065,3 +1066,139 @@ npx supabase@3.4.0 db push
 ```
 
 Nothing in phase 10 needs it live yet: no code writes the new tables until phase 11. Apply it together with the deploy that ships phase 11 or later.
+
+---
+
+## Phase 11: Executor core (fake provisioners)
+
+This phase adds the machinery that runs an approved plan's steps, with **fake provisioners only**. It makes **no outbound call**: `ALLOW_RULES` in `http.ts` is empty, and no real provisioner exists yet.
+
+### What was built
+
+- **Attach point** (`plan-approval/route.ts`, `STAGE 2 ATTACH POINT`).
+  - After the approved plan is stored, `ensureRunAfterApproval` creates the `provisioning_runs` record: status `ready`, steps `pending`, steps skipped in review marked `skipped`.
+  - A run from an earlier approval becomes `superseded`.
+  - It's store-only and best effort: if it fails or the lock is busy, the provision routes create the run lazily (R3).
+- **Pure run rules** (`src/lib/onboarding/run.ts`, browser-safe):
+  - `newRun`, `runStepProblem`, which enforces strict order, Start-first, too-soon and by-hand-required;
+  - `markByHand`: dependants become `by-hand-required`, using `stepDependencies`;
+  - `withCompletion`, `stopRun`, `supersedeRun`;
+  - a monotonic, server-stamped `appendRunLog`.
+- **Provisioner contract** (`provision/types.ts`):
+  - `{ check, run }`, where `check` returns `done` (adopt), `absent` or `conflict` (block; never overwrite);
+  - `RetryableError` (with `notBefore`), `PermanentError` and `RevokedError`;
+  - the context carries `earlier` (this run's results) and `previous` (this step's results from earlier runs, so ownership can be proved by stored ids after a re-approval).
+- **Executor** (`provision/executor.ts`, server-only).
+  - Checks, in order:
+    1. kill switch;
+    2. `ONBOARDING_PROVISIONERS`;
+    3. onboarding exists and its client isn't deleted;
+    4. `isApprovalValid`;
+    5. run and step state;
+    6. strict order;
+    7. connection and the sandbox rule (`ONBOARDING_ALLOW_CLIENT_ACCOUNTS`, else `ONBOARDING_SANDBOX_ACCOUNTS`);
+    8. the lock;
+    9. **all of it re-read and re-checked under the lock**.
+  - Then `check()` → `run()`.
+  - The attempt is recorded **before** calling out, so a crash leaves a trace.
+  - Every run write is compare-and-set (`saveEntityIfUnchanged` on `data->>updatedAt`) and happens under the lock. The lock is released in `finally`; a failed release can't mask the outcome, and the TTL frees it.
+  - Start setup checks that collaborators come from `ONBOARDING_GITHUB_COLLABORATORS` (S2.10).
+  - `markStepByHand` makes no outbound call. It skips checks 1, 2, 6 and 7 and is open to any signed-in user (S2.15).
+  - `GET` reconciles lazily (R4), as actor `system`: it stops runs whose approval is invalid, supersedes old ones, and makes sure a run exists. Once an approval is withdrawn, it returns the latest stopped run.
+- **Outbound boundary** (`provision/http.ts`):
+  - hosts allow-listed exactly; HTTPS; `redirect: 'error'`;
+  - an anchored method and path allow-list, with no `DELETE` at either the type or runtime level;
+  - path checks: no dot segments, no encoded slashes, no unencoded segments;
+  - a per-request timeout capped by the step deadline, and nothing is sent once the deadline has passed;
+  - errors: 429, rate-limited 403 (including a body saying "secondary rate limit") and 5xx are `retryable`. A 5xx waits only for `Retry-After`. Any 4xx the provisioner didn't `accept` throws `PermanentError`;
+  - redaction, including registered minted tokens through `Outbound.redact`;
+  - a `blocked` test mode that's ignored in production builds.
+- **Lock** (`server.ts`):
+  - `tryAcquireStepLock`: delete the expired row, then INSERT; `23505` means held;
+  - `releaseStepLock`, by holder token;
+  - `stepLockHeldBy` and `stepLockBusy`.
+  - TTL is 120 s and the step deadline 60 s. Outside production builds, tests may shorten the TTL with `ONBOARDING_LOCK_TTL_MS`.
+- **Fakes** (`provision/fakes.ts`, test-only): `ok`, `fail-once`, `fail-permanent`, `exists-ours`, `exists-not-ours` and `slow`.
+  - They're chosen per onboarding through a JSON file, `ONBOARDING_FAKE_CONFIG`.
+  - Every call is logged to `ONBOARDING_FAKE_LOG`, so tests can prove "exactly once". Created state goes to `ONBOARDING_FAKE_STATE`, so a step killed mid-flight is adopted after a restart.
+  - `registry.ts` consults them **only when `NODE_ENV !== 'production'`**, and they never reach a client bundle.
+- **Routes.** `GET` and `POST /api/onboarding/provision`, with POST actions `start`, `run` and `by-hand`. Both are self-gated, and there's one step per request.
+- **Setup panel** (`SetupPanel.tsx`, on the Plan tab once approved):
+  - **Showing state:** each step's status, attempts, result links, error and retry time; the run's status badge; a collapsible server-stamped "Setup log"; earlier runs.
+  - **Starting and continuing:** Start setup (with a confirm listing the steps) runs the steps in order from the browser and stops at the first that doesn't finish. Continue setup and Retry (both disabled until `notBefore`) carry on from there.
+  - **By hand:** "Do it by hand" opens the step's `howTo` and offers **Mark done by hand**, with a confirm.
+  - **When automatic setup isn't available** (off, not on the allow-list, or not configured), the panel says why in one line, hides Start, and opens every step's by-hand instructions.
+  - **Busy and withdrawn states:** while a step holds the lock, the panel re-checks every 3 s and offers Refresh. When an approval is withdrawn, it shows what the stopped run had already done.
+  - It joins the page's write interlock.
+- **Plan tab copy.** "Approving only stores the plan and prepares a setup run: nothing is executed and no third-party service is contacted. Nothing runs until you press Start setup, and every step can be done by hand."
+
+### Gate evidence
+
+Everything ran on the local stack, through `dev-local-p11.sh`: the outbound blocker preloaded, fakes only, lock TTL 8 s, slow fake 3 s.
+
+| Suite | Result |
+| --- | --- |
+| `phase11-engine.ts` (run rules and `http.ts` with an injected fetch) | **42 / 42** |
+| `phase11-api.ts main` (real routes) | **all passed**, two runs |
+| `phase11-api.ts other-user` (a second local user, not on the allow-list) | **3 / 3** |
+| `phase11-api.ts kill-1` / `kill-2` (server killed mid-step) | **all passed**, before and after the review fixes |
+| `phase11-api.ts off` and `phase11-browser.ts off` (kill switch off) | **all passed** |
+| `phase11-browser.ts on` (approve in the UI → Start setup → all done) | **8 / 8** |
+| `phase10-db.ts` (now also compare-and-set) | **17 / 17** |
+
+Spec gate items:
+
+- **Network blocked.**
+  - A full run of a **4-step** plan with fakes made **0** attempts to any setup vendor; the server blocker log was checked.
+  - Approval through the UI made none either. (The spec said a six-step plan; the stage 2 registry produces at most 4.)
+  - The browser made no request outside localhost.
+- **Refusals with no attempt recorded and no fake called:**
+  - kill switch off → **503 OFF** with a clear message, and the panel says so;
+  - user not on the list → **403 NOT_ALLOWED**, and the panel says "not-allowed";
+  - account not on the sandbox list → **403 NOT_SANDBOX**;
+  - no connection → **409**, "Waiting: the client installs the ByteFlow Setup app…".
+- **Tools changed after approval** in "another tab" (a direct PUT of the onboarding): the next step gets **409 NOT_APPROVED**, the run is `stopped` with the reason logged, nothing is called, and a by-hand mark is refused too. GET still shows the stopped run.
+- **Exactly once.** Of **20 concurrent POSTs** for one step, exactly **one returned 200 and nineteen 409**, and the fake `run()` was called **exactly once**.
+- **fail-once:** the first attempt is `retryable` with `notBefore`; an immediate retry gets 409 "Too soon"; a retry after 1.3 s succeeds with **2 attempts**.
+- **fail-permanent:** `failed`, with no automatic retry: still 1 call and 1 attempt after waiting.
+- **Order:** running step 2 before step 1 → **409**, "Earlier steps must finish first". Before Start setup → 409 "Start setup first".
+- **Killed mid-step.** The dev server was killed while the slow fake was running. After a restart and the lock TTL:
+  - the step is `pending`, with 1 attempt recorded;
+  - Retry runs `check()`, which **adopts** what the killed attempt created;
+  - `run()` was called once in total, so there's no duplicate.
+- **exists-not-ours:** `blocked`, with a plain explanation. Only `check()` was called; `run()` never was.
+- **Reload** restores the run state and the log. Timestamps are in non-decreasing order, and every entry has an actor.
+- **By hand:**
+  - with the kill switch off, all 4 steps were marked by hand, with 4 server-stamped `by-hand` entries, 0 fake calls and 0 vendor attempts;
+  - marking step 1 by hand makes the invite and briefing steps `by-hand-required`, and an automatic run of one is refused;
+  - a `failed` or `blocked` step can be finished by hand, and the run continues and completes.
+- **Generic routes:** `/api/crm/provisioning_runs` and `/api/crm/tool_connections` → **404**.
+- **Lint and typecheck:** clean. **`next build` exit 0**, with `/api/onboarding/provision` listed. No client chunk references the fakes.
+- **Stage 1 and phase 10 suites after phase 11:** all passed: phase 3, 4 (`SKIP_SHOTS=1`; see phase 10), 5 (browser, review and API), 6, 7 (guards and browser) and 10 (browser and database).
+- **One test update:** phase 7 browser now targets the withdrawal alert. The stopped run's log, newly shown in the Setup panel, also contains the words "approval was withdrawn".
+- **Server blocker over the whole session:** only `cdn.contentful.com` (744) and `registry.npmjs.org` (6). Both are pre-existing and known; there was no setup vendor. Two orphan onboardings left by the crashed phase 4 runs were deleted from the local database before the rerun.
+
+### Adversarial review: findings and what was done
+
+A separate reviewer read the code cold. Everything below was fixed, and the fixes are tested.
+
+- **Bugs:**
+  - **Setup could stall.** After the Start loop stopped, a step with 0 attempts had no button. Fixed with **Continue setup**, and Retry now carries on after a success.
+  - **A run with every step skipped never completed.** Fixed: it completes on creation and on start.
+  - **A failed lock release could replace the real outcome.** It's now caught; the TTL frees the lock.
+  - **A 5xx could be delayed by GitHub's routine `x-ratelimit-reset`.** A 5xx now waits only for `Retry-After`. A secondary-limit 403 identified by its body is now retryable, waiting at least 60 s.
+- **Risks:**
+  - a 2xx whose body read fails is now `retryable`, never a crash;
+  - nothing is sent past the deadline;
+  - collaborators must come from `ONBOARDING_GITHUB_COLLABORATORS`;
+  - exact-value redaction uses the registered minted tokens;
+  - the check-then-write fence is replaced by a **compare-and-set** write;
+  - `previous` results are passed to `check()` so a real provisioner can adopt after a re-approval;
+  - a 4xx not in `accept` now throws `PermanentError`.
+- **UI:**
+  - busy state re-polls, with a Refresh button;
+  - Retry and Mark buttons get step-specific `aria-label`s;
+  - Retry is disabled until `notBefore`;
+  - stopped runs are shown when an approval is withdrawn;
+  - lazy reconcile logs as `system`;
+  - the `token` redaction no longer eats ordinary prose.

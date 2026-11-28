@@ -87,6 +87,21 @@ export function approveSetupPlan<T>(onboardingId: string, confirmedSensitive: st
 
 /** The generic store. Server-only entities (SERVER_ONLY_ENTITIES) can't be named here —
  * the generic routes would refuse them anyway (404). */
+/** Stage 2 setup run for an onboarding (GET /api/onboarding/provision). No secrets. */
+export function fetchProvisioning<T>(onboardingId: string): Promise<T> {
+  return request<T>(`/api/onboarding/provision?${new URLSearchParams({ onboardingId })}`, { cache: 'no-store' });
+}
+
+/** Start setup, run ONE step, or mark one step done by hand (POST /api/onboarding/provision). */
+export function postProvisioning<T>(body: {
+  action: 'start' | 'run' | 'by-hand';
+  onboardingId: string;
+  stepId?: string;
+  params?: unknown;
+}): Promise<T> {
+  return request<T>('/api/onboarding/provision', { method: 'POST', body: JSON.stringify(body) });
+}
+
 export function createStore<T extends { id: string }>(
   entity: BrowserEntityName,
 ): EntityStore<T> {

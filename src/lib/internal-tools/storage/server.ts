@@ -206,6 +206,30 @@ export async function saveEntity(entity: EntityName, payload: Row): Promise<void
   if (error) throw new UpstreamError(error.message);
 }
 
+/**
+ * Compare-and-set write for an EXISTING record: writes only if the stored record's
+ * `updatedAt` still equals `expectedUpdatedAt` (nobody else wrote it meanwhile). Returns
+ * false, writing nothing, if it changed or is gone. Used for stage 2 runs so two writers
+ * can never silently overwrite each other's log (phase 11 review).
+ */
+export async function saveEntityIfUnchanged(
+  entity: EntityName,
+  payload: Row,
+  expectedUpdatedAt: string,
+): Promise<boolean> {
+  assertWritable(entity, payload);
+  const row = toRow(entity, payload);
+  delete row.created_at; // never rewritten on update
+  const { data, error } = await getClient()
+    .from(entity)
+    .update(row)
+    .eq('id', payload.id as string)
+    .eq('data->>updatedAt', expectedUpdatedAt)
+    .select('id');
+  if (error) throw new UpstreamError(error.message);
+  return (data ?? []).length === 1;
+}
+
 const BULK_CHUNK = 200;
 
 export async function saveEntities(
@@ -336,4 +360,70 @@ export async function deleteGoogleRefreshToken(userId: string): Promise<void> {
     .delete()
     .eq('user_id', userId);
   if (error) throw new UpstreamError(error.message);
+}
+
+// --- Stage 2: one-step-at-a-time lock (RECON-STAGE2 R1) -------------------------------
+// Not an EntityStore entity: onboarding_step_locks has no `data` blob. Acquire = delete an
+// expired row, then a plain INSERT — a held lock makes the insert fail with 23505 (proved
+// by a 20-way race on the local stack in phase 9). Never use saveEntity here: an upsert
+// would let every caller "win". Times use this server's clock (one droplet process).
+
+const LOCKS = 'onboarding_step_locks';
+
+/** A random holder token if the lock was acquired, or null if someone else holds it. */
+export async function tryAcquireStepLock(
+  onboardingId: string,
+  stepId: string,
+  actor: string,
+  ttlMs: number,
+): Promise<string | null> {
+  const client = getClient();
+  const now = new Date();
+  const expired = await client.from(LOCKS).delete().eq('onboarding_id', onboardingId).lt('expires_at', now.toISOString());
+  if (expired.error) throw new UpstreamError(expired.error.message);
+  const holder = crypto.randomUUID();
+  const { error } = await client.from(LOCKS).insert({
+    onboarding_id: onboardingId,
+    holder,
+    step_id: stepId,
+    acquired_by: actor,
+    acquired_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + ttlMs).toISOString(),
+  });
+  if (error) {
+    if (error.code === '23505') return null; // held by someone else
+    throw new UpstreamError(error.message);
+  }
+  return holder;
+}
+
+/** Release — only by the holder's token, so a stale holder can never free a newer lock. */
+export async function releaseStepLock(onboardingId: string, holder: string): Promise<void> {
+  const { error } = await getClient().from(LOCKS).delete().eq('onboarding_id', onboardingId).eq('holder', holder);
+  if (error) throw new UpstreamError(error.message);
+}
+
+/** Fence: is this holder's lock still live? Checked before persisting a step's result. */
+export async function stepLockHeldBy(onboardingId: string, holder: string): Promise<boolean> {
+  const { data, error } = await getClient()
+    .from(LOCKS)
+    .select('holder')
+    .eq('onboarding_id', onboardingId)
+    .eq('holder', holder)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw new UpstreamError(error.message);
+  return data !== null;
+}
+
+/** Is any live lock held for this onboarding (a step is executing)? */
+export async function stepLockBusy(onboardingId: string): Promise<boolean> {
+  const { data, error } = await getClient()
+    .from(LOCKS)
+    .select('onboarding_id')
+    .eq('onboarding_id', onboardingId)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw new UpstreamError(error.message);
+  return data !== null;
 }

@@ -1125,3 +1125,67 @@
   white-space: nowrap;
   border: 0;
 }
+
+/* ---- Setup panel (ONBOARD-11) ------------------------------------------------------- */
+
+.setupPanel {
+  border: 1px solid var(--bf-color-line-strong);
+  background: var(--bf-color-glass);
+  border-radius: var(--bf-radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.setupStep {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--bf-color-line);
+}
+
+.setupStepHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.setupStepHead .toolName {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.setupStepMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--bf-color-fg-soft);
+}
+
+.setupError {
+  color: var(--bf-color-warning);
+}
+
+.setupByHand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 14px;
+}
+
+.setupByHand .howTo {
+  flex: 1 1 280px;
+  margin-top: 0;
+}

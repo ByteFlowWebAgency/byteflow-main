@@ -6,8 +6,9 @@
 // the plan is re-checked against the onboarding's current tool selection at the moment of
 // approval. Not covered by middleware (/internal/* only) — it gates itself, first thing.
 //
-// This route stores the approved plan and does NOTHING else: no job, no queue, no call to
-// GitHub, Contentful, Figma, the Claude API or any other third-party service.
+// This route stores the approved plan (and, since stage 2, the run RECORD for it) and does
+// NOTHING else: no job, no queue, no call to GitHub, Contentful, Figma, the Claude API or
+// any other third-party service.
 
 import { NextResponse, type NextRequest } from 'next/server';
 import { getCurrentInternalUser } from '@/lib/internal-tools/auth/server';
@@ -21,6 +22,7 @@ import {
 import { validateEntity } from '@/lib/internal-tools/storage/validate';
 import type { StorageErrorCode } from '@/lib/internal-tools/storage/types';
 import { approvePlan } from '@/lib/onboarding/plan';
+import { ensureRunAfterApproval } from '@/lib/onboarding/provision/executor';
 import type { Onboarding, SetupPlan } from '@/lib/onboarding/types';
 
 export const runtime = 'nodejs';
@@ -66,11 +68,18 @@ export async function POST(request: NextRequest) {
     if (problem) return fail(400, 'VALIDATION', `setup_plans: ${problem}`);
     await saveEntity('setup_plans', approved as unknown as Record<string, unknown>);
 
-    // ── STAGE 2 ATTACH POINT ────────────────────────────────────────────────────────────
-    // Stage 2's executor (provisioners for automated steps, behind this approval) will be
-    // triggered here, from the stored `approved` plan. In stage 1 nothing happens here:
-    // approval only stores the plan. Do not add execution in stage 1.
+    // ── STAGE 2 ATTACH POINT (ONBOARD-11) ───────────────────────────────────────────────
+    // STORE-ONLY: create the provisioning run record for this approval (steps pending,
+    // review-skipped steps skipped; a run of an earlier approval becomes history). Nothing
+    // executes and nothing is contacted — execution starts only from an explicit
+    // "Start setup" (S2.3). Best effort: approval already succeeded, and the provision
+    // routes create the run lazily if this fails or the step lock is busy (RECON R3).
     // ────────────────────────────────────────────────────────────────────────────────────
+    try {
+      await ensureRunAfterApproval(onboardingId, user.email ?? user.id);
+    } catch {
+      // Deliberately silent to the caller: the run is created lazily on the next read.
+    }
 
     return NextResponse.json({ data: approved });
   } catch (error) {
