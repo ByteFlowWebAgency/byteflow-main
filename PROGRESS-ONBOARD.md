@@ -5,7 +5,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | Phase | Spec | Status |
 | --- | --- | --- |
 | 2 | `ONBOARD-02-RECON.md` | ✅ Complete, with a build caveat (below) |
-| 3 | `ONBOARD-03-DATA-LAYER.md` | ✅ Complete. Migration **not** applied to live; the command is below |
+| 3 | `ONBOARD-03-DATA-LAYER.md` | ✅ Complete. Migration **applied to live 2026-11-27** on Tyrone's instruction (see "Live deployment") |
 | 4 | `ONBOARD-04-INTAKE-FLOW.md` | ✅ Complete |
 | 5 | `ONBOARD-05-WORKFLOW-TEMPLATES.md` | ✅ Complete |
 | 6 | `ONBOARD-06-DOCUMENTS.md` | ✅ Complete |
@@ -751,3 +751,45 @@ Nothing was pushed, deployed, or applied to the live Supabase project.
 - `supabase/config.toml` restored from `d8bcc92` (gitignored);
 - QA scripts and screenshots in `docs/onboarding-qa/` (gitignored);
 - the QA user exists only on the local stack.
+
+---
+
+## Live deployment of the migration, and the full build
+
+**Date:** 2026-11-27. Tyrone explicitly asked: "You apply the migrations".
+
+### The migration on live
+
+- **Project:** `lspriwychwhdankeyanb`.
+- **Method:** `npx supabase@3.4.0 db push --db-url <session pooler>`, with the connection string read from `SUPABASE_DB_URL` in `.env` (gitignored) and never printed.
+
+**Pre-checks**, all read-only:
+
+| Check | Result |
+| --- | --- |
+| `migration list` | All 5 earlier migrations recorded remotely, so no history repair was needed. Only `20261128001000_onboarding` was pending. |
+| Live data API | `onboardings`, `workflow_items` and `setup_plans` did **not** exist (`PGRST205`), so nothing would clash with `create table if not exists` |
+| `db push --dry-run` | Would push exactly `20261128001000_onboarding.sql` |
+
+**Applied** `20261128001000_onboarding.sql`. Live's migration history now records it, so local and remote agree.
+
+**Verified on live:**
+- **Structure**, through a read-only Postgres session (`default_transaction_read_only = on`):
+  - RLS is **on** for all three tables, with **0 policies**;
+  - no `anon`/`authenticated` grants, and `service_role` has every privilege;
+  - foreign keys `workflow_items.onboarding_id` and `setup_plans.onboarding_id` are `ON DELETE CASCADE`, and `onboardings.organization_id` has none (G.1);
+  - unique constraints `onboardings_organization_id_key`, `workflow_items_onboarding_template_key_key` and `setup_plans_onboarding_id_key` are present;
+  - every table has 0 rows.
+- **Access**, through the live data API:
+  - with the **anon key**, reads and writes on each table return `42501 permission denied` (HTTP 401);
+  - with the **service-role key**, reads return `[]` (HTTP 200).
+
+**No data was written to live**: the only change was the migration.
+
+### Full production build
+
+`npm run build` **passes** (exit 0) now that Contentful credentials are in `.env`. That covers the typecheck, lint and all 26 static pages, with `/internal/onboarding`, `/internal/onboarding/[id]`, `/internal/onboarding/new` and `/api/onboarding/plan-approval` built. The only warning is the pre-existing supabase-js Edge Runtime notice, which the baseline shows too. **This closes the build caveat recorded in phases 2 to 7.**
+
+### Follow-up for Tyrone
+
+`.env` now holds the database password (`SUPABASE_DB_URL`), and the app never uses it. Remove that line when you don't need it, or keep it; `.env` is ignored by git either way.
