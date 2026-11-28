@@ -795,3 +795,262 @@
   color: var(--bf-color-fg);
   font-weight: 600;
 }
+
+/* ---- layout: summary bar, tabs, setup grid, workflow board, plan columns ---------- */
+
+.summaryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-lg);
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fact dt {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--bf-color-fg);
+}
+
+.progressBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+}
+
+.progressLabel {
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bf-color-line-strong);
+  overflow: hidden;
+  accent-color: var(--bf-color-accent);
+}
+
+.progress::-webkit-progress-bar {
+  background: var(--bf-color-line-strong);
+  border-radius: 999px;
+}
+
+.progress::-webkit-progress-value {
+  background: var(--bf-color-accent);
+  border-radius: 999px;
+}
+
+.progress::-moz-progress-bar {
+  background: var(--bf-color-accent);
+  border-radius: 999px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  border: 1px solid var(--bf-color-line);
+  border-radius: 999px;
+  padding: 4px;
+  background: var(--bf-color-glass);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 16px;
+}
+
+.tab {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bf-color-fg-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--bf-color-fg);
+}
+
+.tab:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 1px;
+}
+
+.tabActive {
+  color: var(--bf-color-fg);
+  background: var(--bf-color-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--bf-color-line-strong);
+}
+
+.tabCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bf-color-fg-dim);
+}
+
+.tabPanel[hidden] {
+  display: none;
+}
+
+.setupGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.setupColumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.setupColumn .section + .section {
+  margin-top: 16px;
+}
+
+/* Workflow board: one column per phase, side by side. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.phaseColumn {
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px;
+  min-width: 0;
+}
+
+.phaseHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.phaseCount {
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.itemCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bf-color-glass-solid);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-sm);
+  padding: 10px 12px;
+}
+
+.itemCardDone {
+  border-color: var(--bf-color-cyan-soft);
+}
+
+.itemDueLine {
+  font-size: 12px;
+  color: var(--bf-color-fg-muted);
+}
+
+.itemStatusRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itemStatusRow .select {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+/* Plan: steps on the left, checklist + audit log on the right. */
+.planGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.planAside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.planAsideCard {
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 14px;
+}
+
+@media (max-width: 1000px) {
+  .setupGrid,
+  .planGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .setupColumn + .setupColumn {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .summaryBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .progressBlock {
+    min-width: 0;
+  }
+}
+
+.planMain {
+  min-width: 0;
+}

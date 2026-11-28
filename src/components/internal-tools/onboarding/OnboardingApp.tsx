@@ -20,7 +20,14 @@ import type { PrefillSource } from '@/lib/onboarding/documents';
 import { templateEntryFor } from '@/lib/onboarding/templates';
 import { fetchDocumentSummaries } from '@/lib/internal-tools/storage/client';
 import { docExists } from '@/lib/document-builder/storage';
-import { SERVICE_CHOICES, choiceForServices, type ServiceChoiceId } from '@/lib/onboarding/labels';
+import {
+  SERVICE_CHOICES,
+  SERVICE_LABELS,
+  choiceForServices,
+  type ServiceChoiceId,
+} from '@/lib/onboarding/labels';
+import { addDays } from '@/lib/onboarding/dates';
+import { formatDisplayDate } from '@/lib/internal-tools/format';
 import { getTool, toolsForServices } from '@/lib/onboarding/tools';
 import type { Onboarding, ServiceId, SelectedTool, WorkflowItem } from '@/lib/onboarding/types';
 import ClientSummary from './ClientSummary';
@@ -94,6 +101,14 @@ async function syncWorkflow(
 
 const NEW_CLIENT = '__new__';
 
+/** Edit-mode sections. The open one is kept in the URL hash (#workflow, #setup, #plan). */
+const TABS = [
+  { id: 'workflow', label: 'Workflow' },
+  { id: 'setup', label: 'Setup' },
+  { id: 'plan', label: 'Plan' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
+
 type LoadState = 'loading' | 'ready' | 'not-found' | 'error';
 
 export default function OnboardingApp({
@@ -137,12 +152,28 @@ export default function OnboardingApp({
   const [items, setItems] = useState<WorkflowItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
-  const [savedNote, setSavedNote] = useState(justSaved);
+  const [savedNote, setSavedNote] = useState(false);
+  /** Shown above the tabs after the create → redirect, whichever tab is open. */
+  const [createdNotice, setCreatedNotice] = useState(justSaved);
   const [confirmDelete, setConfirmDelete] = useState(false);
   /** Status saves in flight in the workflow list — Save waits for them (no stale snapshot). */
   const [statusBusy, setStatusBusy] = useState(0);
   const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
   const [plan, setPlan] = useState<SetupPlan | null>(null);
+  const [tab, setTab] = useState<TabId>('workflow');
+
+  // Restore the open tab from the URL hash (client-only, after mount — no hydration mismatch).
+  useEffect(() => {
+    const fromHash = window.location.hash.slice(1);
+    const match = TABS.find((t) => t.id === fromHash);
+    if (match) setTab(match.id);
+  }, []);
+
+  const selectTab = (id: TabId) => {
+    setTab(id);
+    setCreatedNotice(false);
+    window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${id}`);
+  };
   /** Ids in the server's document index (no blobs) — "does this item's document exist?". */
   const [serverDocIds, setServerDocIds] = useState<Set<string>>(new Set());
   const [docsNonce, setDocsNonce] = useState(0);
@@ -260,9 +291,15 @@ export default function OnboardingApp({
     if (!organization) return null;
     return {
       organization,
+      contacts: crm.data.contacts.filter((c) => c.organizationId === organization.id),
       onboarding: existing,
     };
-  }, [existing, crm.data.organizations]);
+  }, [existing, crm.data.organizations, crm.data.contacts]);
+
+  const progress = {
+    done: items.filter((i) => i.status === 'done').length,
+    total: items.length,
+  };
 
   const clientReady =
     isEdit || (clientPick === NEW_CLIENT ? newName.trim().length > 0 : Boolean(pickedOrgId));
@@ -351,7 +388,7 @@ export default function OnboardingApp({
         setWorkflowNotice(null);
         // Drop one-shot flags (?saved=1, ?workflow=failed) so a reload shows the real state.
         if (existing && window.location.search) {
-          window.history.replaceState(null, '', `/internal/onboarding/${record.id}`);
+          window.history.replaceState(null, '', `/internal/onboarding/${record.id}${window.location.hash}`);
         }
       } catch (error) {
         // The onboarding itself is saved; generation is idempotent, so Save again retries.
@@ -452,11 +489,10 @@ export default function OnboardingApp({
     );
   }
 
-  return (
-    <main className={styles.app}>
-      <div className={styles.inner}>
-        {header}
+  const setupForm = (
         <form onSubmit={save} noValidate>
+          <div className={styles.setupGrid}>
+            <div className={styles.setupColumn}>
           {/* ---- Step 1: client ---- */}
           <section className={styles.section} aria-labelledby={`${uid}-step1`}>
             <div className={styles.sectionHeader}>
@@ -470,10 +506,9 @@ export default function OnboardingApp({
 
             {isEdit && existing ? (
               clientMissing ? (
-                <p className={`${styles.notice} ${styles.noticeWarning}`} role="alert">
-                  This onboarding&apos;s client was deleted from the CRM. The onboarding and its
-                  workflow are kept: restore the organization from a CRM backup to re-link it, or
-                  delete this onboarding below.
+                <p className={`${styles.notice} ${styles.noticeWarning}`}>
+                  Client deleted from the CRM (see the notice above). Delete this onboarding below
+                  if it is no longer needed.
                 </p>
               ) : (
                 <>
@@ -616,61 +651,6 @@ export default function OnboardingApp({
             </fieldset>
           </section>
 
-          {/* ---- Step 3: tools ---- */}
-          <section className={styles.section} aria-labelledby={`${uid}-step3`}>
-            <div className={styles.sectionHeader}>
-              <span className={styles.stepNumber} aria-hidden>
-                03
-              </span>
-              <h2 className={styles.sectionTitle} id={`${uid}-step3`}>
-                Tools
-              </h2>
-            </div>
-            {services.length === 0 ? (
-              <p className={styles.summaryEmpty}>
-                Choose the services first — the tool list depends on them.
-              </p>
-            ) : (
-              <fieldset className={styles.fieldset}>
-                <legend className={styles.legend}>
-                  Project tooling ({selected.filter((id) => offered.some((t) => t.id === id)).length}{' '}
-                  selected). The badge says how much of each tool&apos;s setup the app can do.
-                </legend>
-                <div className={styles.toolList}>
-                  {offered.map((tool) => {
-                    const isOn = selected.includes(tool.id);
-                    return (
-                      <label
-                        key={tool.id}
-                        className={`${styles.toolRow} ${isOn ? styles.toolRowSelected : ''}`}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={isOn}
-                          onChange={() => toggleTool(tool.id)}
-                          aria-describedby={`${uid}-note-${tool.id}`}
-                        />
-                        <span className={styles.toolText}>
-                          <span className={styles.toolName}>{tool.name}</span>
-                          <span className={styles.toolNote} id={`${uid}-note-${tool.id}`}>
-                            {tool.note}
-                          </span>
-                        </span>
-                        <ModeBadge mode={tool.mode} />
-                      </label>
-                    );
-                  })}
-                </div>
-                {dropped.length > 0 && (
-                  <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spaced}`}>
-                    Not offered for the chosen services, so removed when you save:{' '}
-                    {dropped.map((id) => getTool(id)?.name ?? id).join(', ')}.
-                  </p>
-                )}
-              </fieldset>
-            )}
-          </section>
-
           {/* ---- Step 4: schedule ---- */}
           <section className={styles.section} aria-labelledby={`${uid}-step4`}>
             <div className={styles.sectionHeader}>
@@ -730,6 +710,65 @@ export default function OnboardingApp({
             </div>
           </section>
 
+            </div>
+            <div className={styles.setupColumn}>
+          {/* ---- Step 3: tools ---- */}
+          <section className={styles.section} aria-labelledby={`${uid}-step3`}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.stepNumber} aria-hidden>
+                03
+              </span>
+              <h2 className={styles.sectionTitle} id={`${uid}-step3`}>
+                Tools
+              </h2>
+            </div>
+            {services.length === 0 ? (
+              <p className={styles.summaryEmpty}>
+                Choose the services first — the tool list depends on them.
+              </p>
+            ) : (
+              <fieldset className={styles.fieldset}>
+                <legend className={styles.legend}>
+                  Project tooling ({selected.filter((id) => offered.some((t) => t.id === id)).length}{' '}
+                  selected). The badge says how much of each tool&apos;s setup the app can do.
+                </legend>
+                <div className={styles.toolList}>
+                  {offered.map((tool) => {
+                    const isOn = selected.includes(tool.id);
+                    return (
+                      <label
+                        key={tool.id}
+                        className={`${styles.toolRow} ${isOn ? styles.toolRowSelected : ''}`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isOn}
+                          onChange={() => toggleTool(tool.id)}
+                          aria-describedby={`${uid}-note-${tool.id}`}
+                        />
+                        <span className={styles.toolText}>
+                          <span className={styles.toolName}>{tool.name}</span>
+                          <span className={styles.toolNote} id={`${uid}-note-${tool.id}`}>
+                            {tool.note}
+                          </span>
+                        </span>
+                        <ModeBadge mode={tool.mode} />
+                      </label>
+                    );
+                  })}
+                </div>
+                {dropped.length > 0 && (
+                  <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spaced}`}>
+                    Not offered for the chosen services, so removed when you save:{' '}
+                    {dropped.map((id) => getTool(id)?.name ?? id).join(', ')}.
+                  </p>
+                )}
+              </fieldset>
+            )}
+          </section>
+
+            </div>
+          </div>
           <div className={styles.formActions}>
             <div className={styles.formActionsLead}>
               {isEdit && (
@@ -764,42 +803,156 @@ export default function OnboardingApp({
             </button>
           </div>
         </form>
+  );
 
-        {isEdit && existing && (
-          <div className={styles.afterForm}>
-            {workflowNotice && (
-              <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`} role="status">
-                {workflowNotice}
+  return (
+    <main className={styles.app}>
+      <div className={styles.inner}>
+        {header}
+        {isEdit && existing ? (
+          <>
+            {createdNotice && (
+              <p className={`${styles.notice} ${styles.spacedBottom}`} role="status">
+                Onboarding saved — its workflow is ready below. Use Setup to change the client&apos;s
+                services, tools or schedule.
               </p>
             )}
-            <WorkflowList
-              groups={[...templateGroups(items), ...checklistGroups(items)]}
-              hasStartDate={Boolean(existing.startDate)}
-              disabled={saving || statusBusy > 0}
-              onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
-              onItemChange={(next) =>
-                setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
-              }
-              renderExtra={(item) => {
-                const entry = templateEntryFor(item.templateKey);
-                if (item.kind !== 'document' || !entry?.document) return null;
-                return (
-                  <DocumentAction
-                    item={item}
-                    template={entry.document}
-                    existsOnServer={serverDocIds.has(item.id)}
-                    source={prefillSource}
-                    disabled={saving || statusBusy > 0}
-                    onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
-                    onLinked={(next) =>
-                      setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
-                    }
-                    onDocumentsChanged={() => setDocsNonce((n) => n + 1)}
-                  />
-                );
-              }}
-            />
-            <div className={styles.afterForm}>
+            {clientMissing && (
+              <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`} role="alert">
+                This onboarding&apos;s client was deleted from the CRM. The onboarding and its workflow
+                are kept: restore the organization from a CRM backup to re-link it, or delete this
+                onboarding under Setup.
+              </p>
+            )}
+            {/* ---- Summary: what this onboarding is, at a glance ---- */}
+            <div className={styles.summaryBar}>
+              <dl className={styles.facts}>
+                <div className={styles.fact}>
+                  <dt>Services</dt>
+                  <dd>{existing.services.map((s) => SERVICE_LABELS[s]).join(' + ')}</dd>
+                </div>
+                <div className={styles.fact}>
+                  <dt>Schedule</dt>
+                  <dd>
+                    {existing.startDate
+                      ? `${formatDisplayDate(existing.startDate)} → ${formatDisplayDate(addDays(existing.startDate, existing.deliveryWeeks * 7))}`
+                      : 'No start date yet'}
+                  </dd>
+                </div>
+                <div className={styles.fact}>
+                  <dt>Tools</dt>
+                  <dd>{existing.tools.length === 0 ? 'None' : existing.tools.map((t) => getTool(t.toolId)?.name ?? t.toolId).join(', ')}</dd>
+                </div>
+                <div className={styles.fact}>
+                  <dt>Setup plan</dt>
+                  <dd>{plan ? (plan.status === 'approved' ? 'Approved' : 'Draft') : 'Not built yet'}</dd>
+                </div>
+              </dl>
+              <div className={styles.progressBlock}>
+                <label htmlFor={`${uid}-progress`} className={styles.progressLabel}>
+                  {progress.done} of {progress.total} workflow items done
+                </label>
+                <progress id={`${uid}-progress`} className={styles.progress} value={progress.done} max={Math.max(progress.total, 1)} />
+              </div>
+            </div>
+
+            {/* ---- Tabs ---- */}
+            <div role="tablist" aria-label="Onboarding sections" className={styles.tabs}>
+              {TABS.map((t, index) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  id={`${uid}-tab-${t.id}`}
+                  aria-selected={tab === t.id}
+                  aria-controls={`${uid}-panel-${t.id}`}
+                  tabIndex={tab === t.id ? 0 : -1}
+                  className={`${styles.tab} ${tab === t.id ? styles.tabActive : ''}`}
+                  onClick={() => selectTab(t.id)}
+                  onKeyDown={(event) => {
+                    const next =
+                      event.key === 'ArrowRight' ? (index + 1) % TABS.length
+                      : event.key === 'ArrowLeft' ? (index - 1 + TABS.length) % TABS.length
+                      : event.key === 'Home' ? 0
+                      : event.key === 'End' ? TABS.length - 1
+                      : -1;
+                    if (next === -1) return;
+                    event.preventDefault();
+                    selectTab(TABS[next].id);
+                    document.getElementById(`${uid}-tab-${TABS[next].id}`)?.focus();
+                  }}
+                >
+                  {t.label}
+                  {t.id === 'workflow' && progress.total > 0 && (
+                    <span className={styles.tabCount}>
+                      {progress.done}/{progress.total}
+                    </span>
+                  )}
+                  {t.id === 'plan' && plan && (
+                    <span className={styles.tabCount}>{plan.status === 'approved' ? 'Approved' : 'Draft'}</span>
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <div
+              role="tabpanel"
+              id={`${uid}-panel-workflow`}
+              aria-labelledby={`${uid}-tab-workflow`}
+              hidden={tab !== 'workflow'}
+              className={styles.tabPanel}
+            >
+              {workflowNotice && (
+                <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`} role="status">
+                  {workflowNotice}
+                </p>
+              )}
+              <WorkflowList
+                groups={[...templateGroups(items), ...checklistGroups(items)]}
+                hasStartDate={Boolean(existing.startDate)}
+                disabled={saving || statusBusy > 0}
+                onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
+                onItemChange={(next) =>
+                  setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
+                }
+                renderExtra={(item) => {
+                  const entry = templateEntryFor(item.templateKey);
+                  if (item.kind !== 'document' || !entry?.document) return null;
+                  return (
+                    <DocumentAction
+                      item={item}
+                      template={entry.document}
+                      existsOnServer={serverDocIds.has(item.id)}
+                      source={prefillSource}
+                      disabled={saving || statusBusy > 0}
+                      onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
+                      onLinked={(next) =>
+                        setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
+                      }
+                      onDocumentsChanged={() => setDocsNonce((n) => n + 1)}
+                    />
+                  );
+                }}
+              />
+            </div>
+
+            <div
+              role="tabpanel"
+              id={`${uid}-panel-setup`}
+              aria-labelledby={`${uid}-tab-setup`}
+              hidden={tab !== 'setup'}
+              className={styles.tabPanel}
+            >
+              {setupForm}
+            </div>
+
+            <div
+              role="tabpanel"
+              id={`${uid}-panel-plan`}
+              aria-labelledby={`${uid}-tab-plan`}
+              hidden={tab !== 'plan'}
+              className={styles.tabPanel}
+            >
               <PlanReview
                 onboarding={existing}
                 plan={plan}
@@ -814,7 +967,9 @@ export default function OnboardingApp({
                 }}
               />
             </div>
-          </div>
+          </>
+        ) : (
+          setupForm
         )}
       </div>
       {confirmDelete && existing && (

@@ -129,38 +129,29 @@ function ItemRow({
   };
 
   return (
-    <li className={styles.itemRow}>
-      <div className={styles.itemMain}>
-        <span className={styles.itemTitle} id={`${uid}-title`}>
-          {item.title}
-        </span>
-        <span className={styles.itemMeta}>
-          <span>{ITEM_KIND_LABELS[item.kind]}</span>
-          {item.placeholder && (
-            <span
-              className={`${styles.badge} ${styles.badgePlaceholder}`}
-              title="Template content not filled in yet"
-            >
-              <span aria-hidden>◌</span>
-              Placeholder
-            </span>
-          )}
-          {item.serviceRemoved && (
-            <span className={`${styles.badge} ${styles.badgeNeutral}`}>Service removed</span>
-          )}
-        </span>
-        {extra}
-        {error && (
-          <span className={styles.formError} role="alert">
-            {error}
+    <li className={`${styles.itemCard} ${item.status === 'done' ? styles.itemCardDone : ''}`}>
+      <span className={styles.itemTitle} id={`${uid}-title`}>
+        {item.title}
+      </span>
+      <span className={styles.itemMeta}>
+        <span>{ITEM_KIND_LABELS[item.kind]}</span>
+        {item.placeholder && (
+          <span
+            className={`${styles.badge} ${styles.badgePlaceholder}`}
+            title="Template content not filled in yet"
+          >
+            <span aria-hidden>◌</span>
+            Placeholder
           </span>
         )}
-      </div>
-      <div className={styles.itemDue}>
-        <span className={styles.itemDueLabel}>Due</span>
-        <span>{item.dueDate ? formatDisplayDate(item.dueDate) : 'No date'}</span>
-      </div>
-      <div className={styles.itemStatus}>
+        {item.serviceRemoved && (
+          <span className={`${styles.badge} ${styles.badgeNeutral}`}>Service removed</span>
+        )}
+      </span>
+      <span className={styles.itemDueLine}>
+        Due {item.dueDate ? formatDisplayDate(item.dueDate) : '— no date yet'}
+      </span>
+      <div className={styles.itemStatusRow}>
         <label htmlFor={`${uid}-status`} className={styles.itemDueLabel}>
           Status
         </label>
@@ -179,6 +170,12 @@ function ItemRow({
           ))}
         </select>
       </div>
+      {extra}
+      {error && (
+        <span className={styles.formError} role="alert">
+          {error}
+        </span>
+      )}
     </li>
   );
 }
@@ -203,10 +200,6 @@ export default function WorkflowList({
 }) {
   const uid = useId();
   const total = useMemo(() => groups.reduce((n, g) => n + g.items.length, 0), [groups]);
-  const done = useMemo(
-    () => groups.reduce((n, g) => n + g.items.filter((i) => i.status === 'done').length, 0),
-    [groups],
-  );
 
   return (
     <section className={styles.section} aria-labelledby={`${uid}-workflow`}>
@@ -214,11 +207,6 @@ export default function WorkflowList({
         <h2 className={styles.sectionTitle} id={`${uid}-workflow`}>
           Workflow
         </h2>
-        {total > 0 && (
-          <span className={styles.hint}>
-            {done} of {total} done
-          </span>
-        )}
       </div>
       {total === 0 ? (
         <p className={styles.summaryEmpty}>
@@ -227,31 +215,39 @@ export default function WorkflowList({
       ) : (
         <>
           {!hasStartDate && (
-            <p className={`${styles.notice} ${styles.noticeWarning}`}>
-              No start date yet, so items have no due dates. Set one under Schedule and save.
+            <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`}>
+              No start date yet, so items have no due dates. Set one under Setup → Schedule and save.
             </p>
           )}
           {groups.map((group) => (
             <div key={group.id} className={styles.workflowGroup}>
               <h3 className={styles.groupTitle}>{group.title}</h3>
               {group.hint && <p className={styles.sectionHint}>{group.hint}</p>}
-              {groupByPhase(group.items, group.phaseOrder).map(([phase, items]) => (
-                <div key={phase} className={styles.phaseBlock}>
-                  <h4 className={styles.phaseTitle}>{phase}</h4>
-                  <ul className={styles.itemList}>
-                    {items.map((item) => (
-                      <ItemRow
-                        key={item.id}
-                        item={item}
-                        onChange={onItemChange}
-                        extra={renderExtra?.(item)}
-                        disabled={disabled}
-                        onBusyChange={onBusyChange}
-                      />
-                    ))}
-                  </ul>
-                </div>
-              ))}
+              {/* Board: one column per phase, in template order. */}
+              <div className={styles.board}>
+                {groupByPhase(group.items, group.phaseOrder).map(([phase, items]) => (
+                  <section key={phase} className={styles.phaseColumn} aria-label={`${group.title}: ${phase}`}>
+                    <div className={styles.phaseHead}>
+                      <h4 className={styles.phaseTitle}>{phase}</h4>
+                      <span className={styles.phaseCount}>
+                        {items.filter((i) => i.status === 'done').length}/{items.length}
+                      </span>
+                    </div>
+                    <ul className={styles.itemList}>
+                      {items.map((item) => (
+                        <ItemRow
+                          key={item.id}
+                          item={item}
+                          onChange={onItemChange}
+                          extra={renderExtra?.(item)}
+                          disabled={disabled}
+                          onBusyChange={onBusyChange}
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                ))}
+              </div>
             </div>
           ))}
         </>

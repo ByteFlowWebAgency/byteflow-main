@@ -106,7 +106,7 @@ export default function DocumentAction({
           className={`${styles.ghostButton} ${styles.smallButton}`}
           disabled={busy || disabled || !source}
           title={source ? undefined : 'The client is no longer in the CRM'}
-          onClick={() => void run(false)}
+          onClick={() => void run(true)}
         >
           {busy ? 'Creating…' : 'Create document'}
         </button>

@@ -62,7 +62,9 @@ export default function PlanReview({
 }) {
   const uid = useId();
   const [confirmed, setConfirmed] = useState<string[]>([]);
-  const [busy, setBusy] = useState(false);
+  /** Which plan action is running — so each button shows its own progress label. */
+  const [pending, setPending] = useState<'build' | 'edit' | 'approve' | null>(null);
+  const busy = pending !== null;
   const [error, setError] = useState<string | null>(null);
   const checklist = useMemo(() => plannedChecklist(onboarding), [onboarding]);
   const locked = busy || disabled;
@@ -70,8 +72,8 @@ export default function PlanReview({
   // Confirmations belong to one version of the plan: a rebuild or a status change resets them.
   useEffect(() => setConfirmed([]), [plan?.basedOn, plan?.status]);
 
-  const persist = async (action: () => Promise<SetupPlan>) => {
-    setBusy(true);
+  const persist = async (kind: 'build' | 'edit' | 'approve', action: () => Promise<SetupPlan>) => {
+    setPending(kind);
     setError(null);
     onBusyChange?.(1);
     try {
@@ -82,13 +84,13 @@ export default function PlanReview({
       // The stored plan moved on (another tab, a rebuild): show the stored version.
       if (message.includes('changed since it was loaded')) await onReloadPlan?.().catch(() => {});
     } finally {
-      setBusy(false);
+      setPending(null);
       onBusyChange?.(-1);
     }
   };
 
   const build = () =>
-    persist(async () => {
+    persist('build', async () => {
       const created = await savePlan(
         createPlan(onboarding, new Date().toISOString(), viewerEmail ?? '', crypto.randomUUID()),
       );
@@ -98,10 +100,10 @@ export default function PlanReview({
       return created;
     });
 
-  const edit = (next: (p: SetupPlan) => SetupPlan) => persist(async () => savePlan(next(plan!)));
+  const edit = (next: (p: SetupPlan) => SetupPlan) => persist('edit', async () => savePlan(next(plan!)));
 
   const approve = () =>
-    persist(async () => {
+    persist('approve', async () => {
       const approved = await approveSetupPlan<SetupPlan>(onboarding.id, confirmed);
       setConfirmed([]);
       return approved;
@@ -141,7 +143,7 @@ export default function PlanReview({
           <p className={styles.summaryEmpty}>Select and save tools first — the plan is built from them.</p>
         ) : (
           <button type="button" className={styles.primaryButton} disabled={locked} onClick={() => void build()}>
-            {busy ? 'Building…' : 'Build setup plan'}
+            {pending === 'build' ? 'Building…' : 'Build setup plan'}
           </button>
         )
       ) : (
@@ -160,136 +162,142 @@ export default function PlanReview({
             </p>
           )}
 
-          {plan.steps.length === 0 ? (
-            <p className={styles.summaryEmpty}>
-              No steps the app would run — every selected tool is a checklist item.
-            </p>
-          ) : (
-            <ol className={styles.itemList} aria-label="Plan steps">
-              {plan.steps.map((step, index) => {
-                const tool = getTool(step.toolId);
-                const isConfirmed = confirmed.includes(step.id);
-                return (
-                  <li key={step.id} className={styles.planStep}>
-                    <div className={styles.itemMain}>
-                      <span className={styles.itemMeta}>
-                        <span className={styles.stepNumber}>{String(index + 1).padStart(2, '0')}</span>
-                        <strong>{tool?.name ?? step.toolId}</strong>
-                        <ModeBadge mode={step.mode} />
-                        {step.sensitive && (
-                          <span
-                            className={`${styles.badge} ${styles.badgePlaceholder}`}
-                            title="Creates an account or a paid resource, or touches a client-facing system"
-                          >
-                            <span aria-hidden>!</span>
-                            Needs confirmation
+          <div className={styles.planGrid}>
+            <div className={styles.planMain}>
+              {plan.steps.length === 0 ? (
+                <p className={styles.summaryEmpty}>
+                  No steps the app would run — every selected tool is a checklist item.
+                </p>
+              ) : (
+                <ol className={styles.itemList} aria-label="Plan steps">
+                  {plan.steps.map((step, index) => {
+                    const tool = getTool(step.toolId);
+                    const isConfirmed = confirmed.includes(step.id);
+                    return (
+                      <li key={step.id} className={styles.planStep}>
+                        <div className={styles.itemMain}>
+                          <span className={styles.itemMeta}>
+                            <span className={styles.stepNumber}>{String(index + 1).padStart(2, '0')}</span>
+                            <strong>{tool?.name ?? step.toolId}</strong>
+                            <ModeBadge mode={step.mode} />
+                            {step.sensitive && (
+                              <span
+                                className={`${styles.badge} ${styles.badgePlaceholder}`}
+                                title="Creates an account or a paid resource, or touches a client-facing system"
+                              >
+                                <span aria-hidden>!</span>
+                                Needs confirmation
+                              </span>
+                            )}
+                            {step.skipped && (
+                              <span className={`${styles.badge} ${styles.badgeNeutral}`}>Skipped</span>
+                            )}
                           </span>
-                        )}
-                        {step.skipped && (
-                          <span className={`${styles.badge} ${styles.badgeNeutral}`}>Skipped</span>
-                        )}
-                      </span>
-                      <span className={styles.itemTitle}>{step.action}</span>
-                      <span className={styles.toolNote}>Touches: {step.touches}</span>
-                      {plan.status === 'draft' && (
-                        <div className={styles.itemActions}>
-                          <label className={styles.checkInline}>
-                            <input
-                              type="checkbox"
-                              checked={step.skipped}
-                              disabled={locked}
-                              onChange={(e) =>
-                                void edit((p) =>
-                                  setStepSkipped(p, step.id, e.target.checked, new Date().toISOString(), viewerEmail),
-                                )
-                              }
-                            />
-                            Skip this step
-                          </label>
-                          {step.sensitive && !step.skipped && (
-                            <label className={styles.checkInline}>
-                              <input
-                                type="checkbox"
-                                checked={isConfirmed}
+                          <span className={styles.itemTitle}>{step.action}</span>
+                          <span className={styles.toolNote}>Touches: {step.touches}</span>
+                          {plan.status === 'draft' && (
+                            <div className={styles.itemActions}>
+                              <label className={styles.checkInline}>
+                                <input
+                                  type="checkbox"
+                                  checked={step.skipped}
+                                  disabled={locked}
+                                  onChange={(e) =>
+                                    void edit((p) =>
+                                      setStepSkipped(p, step.id, e.target.checked, new Date().toISOString(), viewerEmail),
+                                    )
+                                  }
+                                />
+                                Skip this step
+                              </label>
+                              {step.sensitive && !step.skipped && (
+                                <label className={styles.checkInline}>
+                                  <input
+                                    type="checkbox"
+                                    checked={isConfirmed}
+                                    disabled={locked}
+                                    onChange={(e) =>
+                                      setConfirmed((list) =>
+                                        e.target.checked ? [...list, step.id] : list.filter((id) => id !== step.id),
+                                      )
+                                    }
+                                  />
+                                  I confirm this step
+                                </label>
+                              )}
+                              <button
+                                type="button"
+                                className={`${styles.ghostButton} ${styles.smallButton}`}
                                 disabled={locked}
-                                onChange={(e) =>
-                                  setConfirmed((list) =>
-                                    e.target.checked ? [...list, step.id] : list.filter((id) => id !== step.id),
-                                  )
+                                onClick={() =>
+                                  void edit((p) => removeStep(p, step.id, new Date().toISOString(), viewerEmail))
                                 }
-                              />
-                              I confirm this step
-                            </label>
+                              >
+                                Remove step
+                              </button>
+                            </div>
                           )}
-                          <button
-                            type="button"
-                            className={`${styles.ghostButton} ${styles.smallButton}`}
-                            disabled={locked}
-                            onClick={() =>
-                              void edit((p) => removeStep(p, step.id, new Date().toISOString(), viewerEmail))
-                            }
-                          >
-                            Remove step
-                          </button>
                         </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-
-          {checklist.length > 0 && (
-            <div className={styles.phaseBlock}>
-              <h3 className={styles.phaseTitle}>Checklist items (manual — added to the workflow)</h3>
-              <ul className={styles.summaryList}>
-                {checklist.map((c) => (
-                  <li key={c.templateKey}>{c.title}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {plan.status === 'draft' && (
-            <div className={styles.formActions}>
-              <div className={styles.formActionsLead}>
-                {problems.length > 0 && (
-                  <ul className={styles.summaryList} aria-label="Before approving">
-                    {problems.map((p) => (
-                      <li key={p} className={styles.hint}>
-                        {p}
                       </li>
+                    );
+                  })}
+                </ol>
+              )}
+
+              {plan.status === 'draft' && (
+                <div className={styles.formActions}>
+                  <div className={styles.formActionsLead}>
+                    {problems.length > 0 && (
+                      <ul className={styles.summaryList} aria-label="Before approving">
+                        {problems.map((p) => (
+                          <li key={p} className={styles.hint}>
+                            {p}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {flagged.length > 0 && problems.length === 0 && (
+                      <span className={styles.hint}>All {flagged.length} flagged step(s) confirmed.</span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.primaryButton}
+                    disabled={locked || problems.length > 0}
+                    onClick={() => void approve()}
+                  >
+                    {pending === 'approve' ? 'Approving…' : 'Approve plan'}
+                  </button>
+                </div>
+              )}
+
+            </div>
+            <aside className={styles.planAside} aria-label="Checklist and audit log">
+              {checklist.length > 0 && (
+                <div className={styles.planAsideCard}>
+                  <h3 className={styles.phaseTitle}>Checklist items (manual — added to the workflow)</h3>
+                  <ul className={styles.summaryList}>
+                    {checklist.map((c) => (
+                      <li key={c.templateKey}>{c.title}</li>
                     ))}
                   </ul>
-                )}
-                {flagged.length > 0 && problems.length === 0 && (
-                  <span className={styles.hint}>All {flagged.length} flagged step(s) confirmed.</span>
-                )}
-              </div>
-              <button
-                type="button"
-                className={styles.primaryButton}
-                disabled={locked || problems.length > 0}
-                onClick={() => void approve()}
-              >
-                {busy ? 'Approving…' : 'Approve plan'}
-              </button>
-            </div>
-          )}
+                </div>
+              )}
 
-          <div className={styles.phaseBlock}>
-            <h3 className={styles.phaseTitle}>Audit log</h3>
-            <ol className={styles.auditLog} aria-label="Plan audit log">
-              {plan.log.map((entry, i) => (
-                <li key={`${entry.at}-${i}`}>
-                  <time dateTime={entry.at}>{when(entry.at)}</time>
-                  <strong>{EVENT_LABELS[entry.event]}</strong>
-                  {entry.actor && <span>by {entry.actor}</span>}
-                  {entry.detail && <span className={styles.toolNote}>— {entry.detail}</span>}
-                </li>
-              ))}
-            </ol>
+              <div className={styles.planAsideCard}>
+                <h3 className={styles.phaseTitle}>Audit log</h3>
+                <ol className={styles.auditLog} aria-label="Plan audit log">
+                  {plan.log.map((entry, i) => (
+                    <li key={`${entry.at}-${i}`}>
+                      <time dateTime={entry.at}>{when(entry.at)}</time>
+                      <strong>{EVENT_LABELS[entry.event]}</strong>
+                      {entry.actor && <span>by {entry.actor}</span>}
+                      {entry.detail && <span className={styles.toolNote}>— {entry.detail}</span>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </aside>
           </div>
         </>
       )}

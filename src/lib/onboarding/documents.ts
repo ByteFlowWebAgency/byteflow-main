@@ -19,11 +19,14 @@ import { instantiateTemplate } from '@/components/internal-tools/document-builde
 import { getDoc, saveDoc } from '@/lib/document-builder/storage';
 import { pushDocumentToServer } from '@/lib/document-builder/sync';
 import type { Block, BuiltDocument } from '@/lib/document-builder/types';
-import type { Organization } from '@/lib/crm/types';
+import type { Contact, Organization } from '@/lib/crm/types';
 import { createStore } from '@/lib/internal-tools/storage/client';
 import { formatDisplayDate } from '@/lib/internal-tools/format';
 import { addDays } from './dates';
+import { MEETING_CADENCE_DAYS } from './defaults';
+import { dueDateFor } from './generate';
 import { SERVICE_LABELS } from './labels';
+import { templateEntryFor } from './templates';
 import type { Onboarding, WorkflowItem } from './types';
 
 const documentStore = createStore<BuiltDocument>('documents');
@@ -31,7 +34,17 @@ const documentStore = createStore<BuiltDocument>('documents');
 /** Everything pre-fill may read. All of it comes from CRM or onboarding records. */
 export interface PrefillSource {
   organization: Organization;
+  /** The organization's CRM contacts (Contact.organizationId === organization.id). */
+  contacts: Contact[];
   onboarding: Onboarding;
+}
+
+/** A workflow item's due date for this onboarding, as display text (null if unknown). */
+function itemDue(templateKey: string, onboarding: Onboarding): string | null {
+  const entry = templateEntryFor(templateKey);
+  if (!entry) return null;
+  const due = dueDateFor(entry.due, onboarding);
+  return due ? formatDisplayDate(due) : null;
 }
 
 /** "December 1, 2026 → January 26, 2027 (8 weeks)", or null without a start date. */
@@ -56,6 +69,48 @@ const keyValues =
     };
   };
 
+/** Project details shared by the Client Onboarding templates (labels are theirs). */
+const projectDetails = keyValues((src) => {
+  const { onboarding, organization } = src;
+  const launch = onboarding.startDate ? addDays(onboarding.startDate, onboarding.deliveryWeeks * 7) : null;
+  return {
+    Client: organization.name,
+    'Current website': organization.website ?? null,
+    Services: onboarding.services.map((s) => SERVICE_LABELS[s]).join(' + '),
+    'Project start': onboarding.startDate ? formatDisplayDate(onboarding.startDate) : null,
+    'Target launch': launch ? formatDisplayDate(launch) : null,
+    'Delivery window': `${onboarding.deliveryWeeks} week${onboarding.deliveryWeeks === 1 ? '' : 's'}`,
+    'Check-in cadence': MEETING_CADENCE_DAYS === 7 ? 'Weekly' : `Every ${MEETING_CADENCE_DAYS} days`,
+  };
+});
+
+/** The Discovery Questionnaire's "Your team" table (Name | Role | Email) IS the client's
+ * people by design — filled from the client's CRM contacts. */
+const clientTeam: BlockRule = (block, src) => {
+  if (block.type !== 'table' || block.header.join('|') !== 'Name|Role|Email' || src.contacts.length === 0) {
+    return block;
+  }
+  return { ...block, rows: src.contacts.map((c) => [c.name, c.role ?? '[Role]', c.email ?? '[email]']) };
+};
+
+/** Fill a date column for rows whose first cell names a milestone the workflow schedules
+ * (the date is that workflow item's due date). Other rows keep their placeholder. */
+const milestoneDates =
+  (column: string, rows: Record<string, string>): BlockRule =>
+  (block, src) => {
+    if (block.type !== 'table') return block;
+    const col = block.header.indexOf(column);
+    if (col === -1) return block;
+    return {
+      ...block,
+      rows: block.rows.map((row) => {
+        const key = rows[row[0]];
+        const due = key ? itemDue(key, src.onboarding) : null;
+        return due ? row.map((cell, i) => (i === col ? due : cell)) : row;
+      }),
+    };
+  };
+
 /**
  * Per-template rules. Deliberately NOT filled (ambiguous → would be a guess):
  * "Point of contact" (Project Overview, Onboarding Packet: on a client-facing document it
@@ -63,6 +118,29 @@ const keyValues =
  * (Meeting Brief), "Goal", week rows, cover title/subtitle/date. See PROGRESS-ONBOARD.md.
  */
 const RULES: Record<string, BlockRule[]> = {
+  // ---- Client Onboarding templates (purpose-built for this workflow) ----
+  'tpl-onb-discovery': [projectDetails, clientTeam],
+  'tpl-onb-requirements': [projectDetails],
+  'tpl-onb-project-plan': [projectDetails],
+  'tpl-onb-meetings': [
+    projectDetails,
+    milestoneDates('When', {
+      Kickoff: 'website.meetings.kickoff',
+      'Pre-launch review': 'website.delivery.pre-launch-review',
+      Launch: 'website.delivery.launch',
+    }),
+  ],
+  'tpl-onb-delivery': [
+    projectDetails,
+    milestoneDates('Target date', {
+      'Kickoff meeting': 'website.meetings.kickoff',
+      'Requirements signed off': 'website.requirements.document',
+      'Project plan approved': 'website.planning.project-plan',
+      'Pre-launch review': 'website.delivery.pre-launch-review',
+      Launch: 'website.delivery.launch',
+    }),
+  ],
+  // ---- Older general-purpose built-ins (still valid if mapped later) ----
   // Meeting Brief → "Org" is the client.
   'tpl-meeting-brief': [keyValues((src) => ({ Org: src.organization.name }))],
   // Project Overview → "Timeline" is the engagement window.

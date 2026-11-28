@@ -793,3 +793,96 @@ Nothing was pushed, deployed, or applied to the live Supabase project.
 ### Follow-up for Tyrone
 
 `.env` now holds the database password (`SUPABASE_DB_URL`), and the app never uses it. Remove that line when you don't need it, or keep it; `.env` is ignored by git either way.
+
+---
+
+## After stage 1: Tyrone's feedback (2026-11-27)
+
+Tyrone tested the app and asked for three changes.
+
+### 1. Plans set up the client's own accounts
+
+> "all the services except for like VS Code will be created for the client, not anything BYTEFLOW proprietary"
+
+**The registry was rewritten** (`src/lib/onboarding/tools.ts`):
+- Every tool except developer-machine tooling now sets up **the client's own** account or project: their GitHub organization and repository, their Contentful account and space, their Figma team and file, their Paper workspace, their Framer project.
+- VS Code, and the Claude Code developer sign-in, stay ByteFlow-side by design.
+- Nothing references a ByteFlow-owned account, template or content model any more.
+- Steps that only the client can do become **checklist items** (`humanOnly`): creating or confirming their GitHub organization or Figma team, and sharing the design file with their reviewers.
+- **Every step that creates an account, grants access or contacts the client's team is flagged** and needs explicit confirmation.
+
+**Plan for GitHub + Contentful + Figma + Paper:**
+
+| Kind | Items |
+| --- | --- |
+| 6 steps | Create the website repository in the client's GitHub org; Give ByteFlow's developers collaborator access; Create the client's Contentful account and space; Set up the website content model; Invite the client's team to their Contentful space; Create the design file in the client's Figma team |
+| 4 checklist items | The client creates or confirms their GitHub org; …their Figma team; Share the design file with the client's reviewers; Create the client's Paper workspace |
+
+Because `basedOn` includes a hash of each tool's actions, **any plan built before this change is automatically rebuilt to draft** (with any approval withdrawn and logged) the next time its onboarding opens.
+
+### 2. A layout that isn't one long column
+
+The chosen design is **Tabs + board**:
+- **Summary bar:** services, schedule (start → launch), tools, plan status, and a native `<progress>` bar for workflow items done.
+- **Tabs: Workflow | Setup | Plan.** It's an ARIA tablist with arrow, Home and End keys, and the open tab is kept in the URL hash. The Workflow tab shows done/total and the Plan tab shows Draft or Approved.
+- **Workflow:** a **board with one column per phase**, side by side, each column with a done count. Items are cards with the due date, status and document action. Done cards get a highlighted border.
+- **Setup:** two columns. Client, Services and Schedule on the left; Tools on the right.
+- **Plan:** steps and Approve on the left; the checklist and audit log in a side column.
+- **Create mode** shows the two-column setup only.
+- **Notices above the tabs:** "Onboarding saved" after a create, and the deleted-client warning, are now visible whichever tab is open.
+- Fixed: "Approving…" showed while a plan was being built. Each button now shows its own pending label.
+
+### 3. Purpose-built document templates
+
+**Five built-in Document Builder templates** were added in a new **"Client Onboarding"** category (`builtInTemplates.ts`):
+
+| Template id | Name | Contents |
+| --- | --- | --- |
+| `tpl-onb-discovery` | Discovery Questionnaire | Project details; **Your team** (the client's people); four question sections: organization, goals, content and brand, technical |
+| `tpl-onb-requirements` | Website Requirements | Overview; goals; audiences; sitemap; functional requirements; content and integrations; quality standards; out of scope; sign-off |
+| `tpl-onb-project-plan` | Project Plan | Project details; phases and milestones; team and responsibilities; how we work together; risks |
+| `tpl-onb-meetings` | Meeting Schedule & Agenda | Meeting schedule; kickoff agenda; weekly check-in agenda |
+| `tpl-onb-delivery` | Delivery Timeline | Project details; milestone dates; what we need from you |
+
+- They appear in the Document Builder's **"+ New document"** chooser.
+- Each workflow document item maps to its own template (`templates/website.ts`), replacing the earlier closest-fit general templates.
+- **"Create document" now opens the editor immediately** on the new, pre-filled document.
+
+**Pre-fill**, keyed by template id (`RULES` in `documents.ts`):
+- **Project details:** Client, Current website, Services, Project start, Target launch (start + window), Delivery window, and Check-in cadence (`MEETING_CADENCE_DAYS`).
+- **Discovery "Your team"** gets the client's CRM contacts (name, role, email). That table exists to mean the client's people, so this isn't a guess.
+- **Meetings "When" and Delivery "Target date":** the workflow's own due dates for Kickoff, Requirements signed off, Project plan approved, Pre-launch review and Launch.
+- Everything else, and every row the workflow doesn't schedule, keeps the template's `[placeholder]`.
+
+### Verification
+
+Lint, typecheck and the compile build pass. The browser suites were updated for the tabs, the new wording and the templates, and all pass on the final code:
+
+| Suite | Result |
+| --- | --- |
+| Phase 3 API | 68 / 68 |
+| Phase 4 browser | 43 / 43 |
+| Phase 5 browser | 22 / 22 |
+| Phase 5 review | 10 / 10 |
+| Filter API | 8 / 8 |
+| Phase 6 browser | 41 / 41 |
+| Phase 7 guards | 19 / 19 |
+| Phase 7 browser (network blocked) | 31 / 31 |
+| Phase 5 engine | 31 / 31 |
+| Phase 7 engine | 43 / 43 |
+
+What the suites now cover:
+- **Phase 4:** the keyboard-only walkthrough with the new field order (Schedule before Tools); dark and light at 1440, 1280 and 700 px with no overflow.
+- **Phase 6:**
+  - each document item names its own template;
+  - Create opens the editor;
+  - a double-click still makes one document;
+  - every template's pre-fill is checked field by field;
+  - the five templates show in the builder's chooser;
+  - the CRM Documents list, F1, F12 and the delete/re-create path still work.
+- **Phase 7:** the six client-owned steps and four checklist items; all flagged steps must be confirmed; approval makes **no outbound connection** (server blocker log and browser).
+- **Engine:** two new checks. No step mentions a ByteFlow-owned account, and every non-developer step touches the client.
+
+**Screenshots** are in `docs/onboarding-qa/layout/` and `phase4`–`phase7/` (gitignored).
+
+**Live project:** no schema change was needed. These changes are code only.
