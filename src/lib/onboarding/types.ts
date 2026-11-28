@@ -90,7 +90,7 @@ export interface PlanStep {
   /** Stable key, `<toolId>.<action key>`. */
   id: string;
   toolId: ToolId;
-  /** Plain-language action, e.g. "Create a GitHub repo from the ByteFlow template". */
+  /** Plain-language action, e.g. "Create the website repository in the client's GitHub organization". */
   action: string;
   mode: ToolMode;
   /** What the step would touch, in plain language. */

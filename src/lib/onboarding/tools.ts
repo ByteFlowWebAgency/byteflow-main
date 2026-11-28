@@ -28,7 +28,7 @@ export interface ToolDefinition {
 export interface PlanActionDef {
   /** Stable within the tool; the step id is `<toolId>.<key>`. */
   key: string;
-  /** Plain language, e.g. "Create a GitHub repo from the ByteFlow template". */
+  /** Plain language, e.g. "Create the website repository in the client's GitHub organization". */
   action: string;
   /** What the action would touch, in plain language. */
   touches: string;
@@ -43,78 +43,85 @@ export interface PlanActionDef {
 // TODO(tyrone): confirm which tools make sense for an SEO-only client. Current guess: SEO
 // work happens in the site's codebase and CMS, so design tools are website-only.
 export const TOOL_REGISTRY = [
+  // Everything except developer-machine tooling is set up FOR THE CLIENT, in the client's
+  // own accounts (their GitHub, their Contentful, their Figma…) — nothing ByteFlow-owned.
+  // Steps that create an account, grant access or contact the client's team are flagged.
   {
     id: 'github',
     name: 'GitHub',
     mode: 'automated',
-    note: 'Create the client repository from the ByteFlow template and grant team access.',
+    note: "The client's own GitHub organization and website repository; ByteFlow's developers get collaborator access.",
     services: ['website', 'seo'],
     planActions: [
-      { key: 'create-repo', action: 'Create a GitHub repo for the client from the ByteFlow template', touches: "ByteFlow's GitHub organization: one new private repository", sensitive: false },
-      { key: 'grant-access', action: 'Give the ByteFlow team access to the new repo', touches: "Repository permissions in ByteFlow's GitHub organization", sensitive: false },
+      { key: 'client-org', action: 'The client creates (or confirms) their own GitHub organization and invites ByteFlow', touches: "The client's GitHub account", sensitive: true, humanOnly: true },
+      { key: 'create-repo', action: "Create the website repository in the client's GitHub organization", touches: "The client's GitHub organization: one new private repository", sensitive: true },
+      { key: 'grant-access', action: "Give ByteFlow's developers collaborator access to the client's repository", touches: "Permissions on the client's repository", sensitive: true },
     ],
   },
   {
     id: 'contentful',
     name: 'Contentful',
     mode: 'automated',
-    note: 'Create the client space and environment, and import the ByteFlow content model.',
+    note: "The client's own Contentful account and space, with the website content model and their team invited.",
     services: ['website', 'seo'],
     planActions: [
-      { key: 'create-space', action: 'Create a Contentful space for the client', touches: "ByteFlow's Contentful organization: one new space (may count against the plan's space limit)", sensitive: true },
-      { key: 'import-model', action: 'Import the ByteFlow content model into the new space', touches: "The new space's content types", sensitive: false },
+      { key: 'create-account', action: "Create the client's Contentful account and space", touches: "A new Contentful account and space owned by the client (in the client's name and billing)", sensitive: true },
+      { key: 'import-model', action: "Set up the website content model in the client's Contentful space", touches: "The client's Contentful space: content types", sensitive: false },
+      { key: 'invite-team', action: "Invite the client's team to their Contentful space", touches: "The client's team inboxes (Contentful invitations)", sensitive: true },
     ],
   },
   {
     id: 'figma',
     name: 'Figma',
     mode: 'assisted',
-    note: 'Create the design file from the ByteFlow template; inviting the client is a checklist step.',
+    note: "A design file in the client's own Figma team; the client sets up the team and shares access (checklist).",
     services: ['website'],
     planActions: [
-      { key: 'create-file', action: "Create the client's design file from the ByteFlow template", touches: "ByteFlow's Figma team: one new file", sensitive: false },
-      { key: 'invite-client', action: 'Invite the client to the design file', touches: "The client's inbox (a Figma invitation they must accept)", sensitive: true, humanOnly: true },
+      { key: 'client-team', action: 'The client creates (or confirms) their own Figma team and invites ByteFlow', touches: "The client's Figma account", sensitive: true, humanOnly: true },
+      { key: 'create-file', action: "Create the website design file in the client's Figma team", touches: "The client's Figma team: one new file", sensitive: true },
+      { key: 'share-file', action: "Share the design file with the client's reviewers", touches: "The client's team inboxes (Figma invitations)", sensitive: true, humanOnly: true },
     ],
   },
   {
     id: 'claude-code',
     name: 'Claude Code',
     mode: 'assisted',
-    note: 'Add the repo briefing files (CLAUDE.md and specs); each developer signs in on their own machine.',
+    note: "Briefing files in the client's repository; each ByteFlow developer signs in on their own machine.",
     services: ['website', 'seo'],
     planActions: [
-      { key: 'briefing-files', action: 'Add the briefing files (CLAUDE.md and the specs) to the client repo', touches: 'The client repo: one commit', sensitive: false },
-      { key: 'developer-sign-in', action: 'Each developer signs in to Claude Code on their own machine', touches: 'Developer machines', sensitive: false, humanOnly: true },
+      { key: 'briefing-files', action: "Add the project briefing files (CLAUDE.md and the specs) to the client's repository", touches: "The client's repository: one commit", sensitive: false },
+      { key: 'developer-sign-in', action: 'Each ByteFlow developer signs in to Claude Code on their own machine', touches: 'ByteFlow developer machines', sensitive: false, humanOnly: true },
     ],
   },
   {
+    // Internal tooling — the one tool that is ByteFlow-side by design.
     id: 'vscode',
     name: 'VS Code',
     mode: 'manual',
-    note: 'Checklist: workspace settings and recommended extensions on each developer machine.',
+    note: 'Checklist: workspace settings and recommended extensions on each ByteFlow developer machine.',
     services: ['website', 'seo'],
     planActions: [
-      { key: 'workspace-setup', action: 'Set up workspace settings and recommended extensions on each developer machine', touches: 'Developer machines', sensitive: false },
+      { key: 'workspace-setup', action: 'Set up workspace settings and recommended extensions on each ByteFlow developer machine', touches: 'ByteFlow developer machines', sensitive: false },
     ],
   },
   {
     id: 'paper',
     name: 'Paper',
     mode: 'manual',
-    note: 'Checklist: create the Paper file for the client and share it with the team.',
+    note: "Checklist: the client's own Paper workspace for the designs, shared with their team.",
     services: ['website'],
     planActions: [
-      { key: 'create-file', action: 'Create the Paper file for the client and share it with the team', touches: "ByteFlow's Paper workspace", sensitive: false },
+      { key: 'create-workspace', action: "Create the client's Paper workspace for the website designs and share it with their team", touches: "A Paper workspace owned by the client; the client's team inboxes", sensitive: true },
     ],
   },
   {
     id: 'framer',
     name: 'Framer',
     mode: 'manual',
-    note: 'Checklist: create the Framer project and invite collaborators.',
+    note: "Checklist: the client's own Framer project, with their team invited.",
     services: ['website'],
     planActions: [
-      { key: 'create-project', action: 'Create the Framer project and invite collaborators', touches: "ByteFlow's Framer workspace; collaborators' inboxes", sensitive: false },
+      { key: 'create-project', action: "Create the client's Framer project (in the client's Framer account) and invite their team", touches: "The client's Framer account; the client's team inboxes", sensitive: true },
     ],
   },
 ] as const satisfies readonly ToolDefinition[];
