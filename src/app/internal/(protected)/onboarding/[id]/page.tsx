@@ -13,9 +13,16 @@ export default async function OnboardingDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string }>;
+  searchParams: Promise<{ saved?: string; workflow?: string }>;
 }) {
   const { id } = await params;
-  const { saved } = await searchParams;
-  return <OnboardingApp key={id} onboardingId={id} justSaved={saved === '1'} />;
+  const { saved, workflow } = await searchParams;
+  return (
+    <OnboardingApp
+      key={id}
+      onboardingId={id}
+      justSaved={saved === '1'}
+      workflowFailed={workflow === 'failed'}
+    />
+  );
 }

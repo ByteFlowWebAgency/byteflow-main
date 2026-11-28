@@ -8,6 +8,7 @@ import { getCurrentInternalUser } from '@/lib/internal-tools/auth/server';
 import {
   isSupabaseConfigured,
   listEntities,
+  listEntitiesBy,
   getEntity,
   saveEntity,
   saveEntities,
@@ -15,7 +16,7 @@ import {
   UpstreamError,
 } from './server';
 import { validateEntity } from './validate';
-import type { EntityName, StorageErrorCode } from './types';
+import { LIST_FILTERS, type EntityName, type StorageErrorCode } from './types';
 
 function fail(status: number, code: StorageErrorCode, message: string) {
   return NextResponse.json({ error: { code, message } }, { status });
@@ -48,9 +49,28 @@ function upstream(error: unknown) {
   return fail(502, 'UPSTREAM', message);
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function handleList(request: NextRequest, entity: EntityName) {
   const denied = await gate();
   if (denied) return denied;
+  // Optional server-side filter (LIST_FILTERS). No query string = the unchanged full list.
+  const params = [...request.nextUrl.searchParams.entries()];
+  if (params.length > 0) {
+    const allowed = LIST_FILTERS[entity] ?? {};
+    if (params.length !== 1 || !(params[0][0] in allowed)) {
+      return fail(400, 'VALIDATION', `${entity}: unsupported list filter.`);
+    }
+    const [field, value] = params[0];
+    if (!UUID_RE.test(value)) {
+      return fail(400, 'VALIDATION', `${entity}: ${field} must be a uuid.`);
+    }
+    try {
+      return ok(await listEntitiesBy(entity, allowed[field], value));
+    } catch (error) {
+      return upstream(error);
+    }
+  }
   try {
     return ok(await listEntities(entity));
   } catch (error) {

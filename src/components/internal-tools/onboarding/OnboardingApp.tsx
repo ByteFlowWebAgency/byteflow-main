@@ -13,14 +13,45 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCrm } from '@/components/crm/CrmContext';
 import ConfirmDialog from '@/components/internal-tools/ConfirmDialog';
+import DatePicker from '@/components/internal-tools/datepicker/DatePicker';
 import { DEFAULT_DELIVERY_WEEKS } from '@/lib/onboarding/defaults';
+import { reconcileWorkflow } from '@/lib/onboarding/generate';
 import { SERVICE_CHOICES, choiceForServices, type ServiceChoiceId } from '@/lib/onboarding/labels';
 import { getTool, toolsForServices } from '@/lib/onboarding/tools';
-import type { Onboarding, ServiceId, SelectedTool } from '@/lib/onboarding/types';
+import type { Onboarding, ServiceId, SelectedTool, WorkflowItem } from '@/lib/onboarding/types';
 import ClientSummary from './ClientSummary';
 import ModeBadge from './ModeBadge';
-import { errorMessage, onboardingStore } from './stores';
+import { errorMessage, onboardingStore, workflowItemStore } from './stores';
+import WorkflowList, { templateGroups } from './WorkflowList';
 import styles from './onboarding.module.css';
+
+/** This onboarding's workflow items, filtered server-side (never the capped global list). */
+function loadItems(onboardingId: string): Promise<WorkflowItem[]> {
+  return workflowItemStore.listBy('onboardingId', onboardingId);
+}
+
+/**
+ * Apply the regeneration rule (lib/onboarding/generate.ts) for one onboarding and return
+ * the items as the server now holds them. Idempotent: safe to re-run after a partial
+ * failure. Concurrency: the screen never runs this while a status save is in flight (and
+ * locks the status controls while it runs). Each deletion is re-checked against the
+ * server right before it happens, so progress recorded elsewhere after the snapshot (e.g.
+ * another tab) is never deleted — that item is simply kept and flagged on the next save.
+ * Two tabs editing the SAME item at the same moment remains last-write-wins (whole-row
+ * upserts), a known limit of the storage layer.
+ */
+async function syncWorkflow(onboarding: Onboarding, now: string): Promise<WorkflowItem[]> {
+  const current = await loadItems(onboarding.id);
+  const { create, update, remove } = reconcileWorkflow(onboarding, current, now);
+  if (create.length + update.length > 0) await workflowItemStore.saveMany([...create, ...update]);
+  for (const item of remove) {
+    const fresh = await workflowItemStore.get(item.id);
+    if (fresh && fresh.status === 'not-started' && !fresh.documentId) {
+      await workflowItemStore.remove(item.id);
+    }
+  }
+  return loadItems(onboarding.id);
+}
 
 const NEW_CLIENT = '__new__';
 
@@ -30,12 +61,15 @@ export default function OnboardingApp({
   onboardingId,
   initialClientId,
   justSaved = false,
+  workflowFailed = false,
 }: {
   /** Edit mode when set. */
   onboardingId?: string;
   /** Create mode: preselect this CRM organization (?client=<id>). */
   initialClientId?: string;
   justSaved?: boolean;
+  /** Arrived from a create whose onboarding saved but whose workflow generation failed. */
+  workflowFailed?: boolean;
 }) {
   const router = useRouter();
   const uid = useId();
@@ -56,10 +90,16 @@ export default function OnboardingApp({
   const [newType, setNewType] = useState('');
   const [choice, setChoice] = useState<ServiceChoiceId | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [startDate, setStartDate] = useState('');
+  const [deliveryWeeks, setDeliveryWeeks] = useState(String(DEFAULT_DELIVERY_WEEKS));
+  const [items, setItems] = useState<WorkflowItem[]>([]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNote, setSavedNote] = useState(justSaved);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Status saves in flight in the workflow list — Save waits for them (no stale snapshot). */
+  const [statusBusy, setStatusBusy] = useState(0);
+  const [workflowNotice, setWorkflowNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -68,7 +108,10 @@ export default function OnboardingApp({
     const load = async () => {
       try {
         if (onboardingId) {
-          const record = await onboardingStore.get(onboardingId);
+          const [record, list] = await Promise.all([
+            onboardingStore.get(onboardingId),
+            loadItems(onboardingId),
+          ]);
           if (cancelled) return;
           if (!record) {
             setLoadState('not-found');
@@ -78,6 +121,20 @@ export default function OnboardingApp({
           setClientPick(record.organizationId);
           setChoice(choiceForServices(record.services));
           setSelected(record.tools.map((t) => t.toolId));
+          setStartDate(record.startDate ?? '');
+          setDeliveryWeeks(String(record.deliveryWeeks));
+          setItems(list);
+          // Dry run of the regeneration rule: anything to do means the stored workflow
+          // doesn't match the saved onboarding (a failed or interrupted save).
+          const drift = reconcileWorkflow(record, list, record.updatedAt, () => 'dry-run');
+          const pending = drift.create.length + drift.update.length + drift.remove.length;
+          if (pending > 0) {
+            setWorkflowNotice(
+              workflowFailed
+                ? 'The onboarding was saved, but generating its workflow failed. Press Save changes to retry.'
+                : 'The workflow is out of date with this onboarding. Press Save changes to update it.',
+            );
+          }
         } else {
           // Create mode: needed to stop a second onboarding for an already-onboarded client.
           const list = await onboardingStore.list();
@@ -95,7 +152,7 @@ export default function OnboardingApp({
     return () => {
       cancelled = true;
     };
-  }, [onboardingId, loadNonce]);
+  }, [onboardingId, loadNonce, workflowFailed]);
 
   // ---- derived -----------------------------------------------------------------------
   const services: ServiceId[] = useMemo(
@@ -127,7 +184,10 @@ export default function OnboardingApp({
 
   const clientReady =
     isEdit || (clientPick === NEW_CLIENT ? newName.trim().length > 0 : Boolean(pickedOrgId));
-  const ready = clientReady && services.length > 0 && !duplicateOf;
+  const weeks = Number(deliveryWeeks);
+  const weeksValid = Number.isInteger(weeks) && weeks >= 1 && weeks <= 104;
+  const hasWebsite = services.includes('website');
+  const ready = clientReady && services.length > 0 && !duplicateOf && (!hasWebsite || weeksValid);
 
   const toggleTool = (id: string) => {
     setSavedNote(false);
@@ -169,15 +229,20 @@ export default function OnboardingApp({
         .filter((tool) => selected.includes(tool.id))
         .map((tool) => ({ toolId: tool.id, mode: tool.mode }));
 
+      // The delivery window only applies to websites; an SEO-only save keeps whatever was
+      // there (or the default) so re-adding Website later starts from a sensible value.
+      const schedule = {
+        startDate: startDate || null,
+        deliveryWeeks: hasWebsite && weeksValid ? weeks : (existing?.deliveryWeeks ?? DEFAULT_DELIVERY_WEEKS),
+      };
       const record: Onboarding = existing
-        ? { ...existing, services, tools, updatedAt: now }
+        ? { ...existing, services, tools, ...schedule, updatedAt: now }
         : {
             id: crypto.randomUUID(),
             organizationId,
             services,
             tools,
-            startDate: null,
-            deliveryWeeks: DEFAULT_DELIVERY_WEEKS,
+            ...schedule,
             status: 'draft',
             createdAt: now,
             updatedAt: now,
@@ -186,10 +251,33 @@ export default function OnboardingApp({
       if (existing) {
         setExisting(record);
         setSelected(tools.map((t) => t.toolId));
-        setSavedNote(true);
-      } else {
-        router.replace(`/internal/onboarding/${record.id}?saved=1`);
       }
+      try {
+        const synced = await syncWorkflow(record, now);
+        setItems(synced);
+        setWorkflowNotice(null);
+        // Drop one-shot flags (?saved=1, ?workflow=failed) so a reload shows the real state.
+        if (existing && window.location.search) {
+          window.history.replaceState(null, '', `/internal/onboarding/${record.id}`);
+        }
+      } catch (error) {
+        // The onboarding itself is saved; generation is idempotent, so Save again retries.
+        if (!existing) {
+          router.replace(`/internal/onboarding/${record.id}?workflow=failed`);
+          return;
+        }
+        // Show what the server actually holds now, so nothing stale gets edited.
+        try {
+          setItems(await loadItems(record.id));
+        } catch {
+          /* keep the current list; the error below says to retry */
+        }
+        throw new Error(
+          `Onboarding saved, but the workflow update didn’t finish: ${errorMessage(error, 'unknown error')} Press Save again to retry.`,
+        );
+      }
+      if (existing) setSavedNote(true);
+      else router.replace(`/internal/onboarding/${record.id}?saved=1`);
     } catch (error) {
       setSaveError(errorMessage(error, 'Could not save the onboarding.'));
     } finally {
@@ -490,34 +578,118 @@ export default function OnboardingApp({
             )}
           </section>
 
+          {/* ---- Step 4: schedule ---- */}
+          <section className={styles.section} aria-labelledby={`${uid}-step4`}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.stepNumber} aria-hidden>
+                04
+              </span>
+              <h2 className={styles.sectionTitle} id={`${uid}-step4`}>
+                Schedule
+              </h2>
+            </div>
+            <p className={styles.sectionHint}>
+              Workflow due dates count from the start date. Saving generates or updates the
+              workflow for the chosen services.
+            </p>
+            <div className={styles.fieldGrid}>
+              <div className={styles.field}>
+                <label htmlFor={`${uid}-start`} className={styles.label}>
+                  Start date
+                </label>
+                <DatePicker
+                  id={`${uid}-start`}
+                  value={startDate}
+                  onChange={(value) => {
+                    setStartDate(value);
+                    setSavedNote(false);
+                  }}
+                  placeholder="Not set — items get no due dates"
+                  ariaLabel="Start date"
+                />
+              </div>
+              {hasWebsite && (
+                <div className={styles.field}>
+                  <label htmlFor={`${uid}-weeks`} className={styles.label}>
+                    Website delivery window (weeks)
+                  </label>
+                  <input
+                    id={`${uid}-weeks`}
+                    className={styles.input}
+                    type="number"
+                    min={1}
+                    max={104}
+                    step={1}
+                    value={deliveryWeeks}
+                    aria-invalid={!weeksValid}
+                    onChange={(e) => {
+                      setDeliveryWeeks(e.target.value);
+                      setSavedNote(false);
+                    }}
+                  />
+                  <span className={weeksValid ? styles.hint : styles.formError}>
+                    {weeksValid
+                      ? `Default ${DEFAULT_DELIVERY_WEEKS} weeks. Delivery-timeline items count back from start + this window.`
+                      : 'Enter a whole number of weeks from 1 to 104.'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </section>
+
           <div className={styles.formActions}>
-            {saveError && (
-              <p className={styles.formError} role="alert">
-                {saveError}
-              </p>
-            )}
-            {!saveError && savedNote && (
-              <p className={styles.savedNote} role="status">
-                Saved.
-              </p>
-            )}
-            {isEdit && (
-              <button
-                type="button"
-                className={`${styles.ghostButton} ${styles.dangerButton}`}
-                onClick={() => setConfirmDelete(true)}
-              >
-                Delete onboarding
-              </button>
-            )}
+            <div className={styles.formActionsLead}>
+              {isEdit && (
+                <button
+                  type="button"
+                  className={`${styles.ghostButton} ${styles.dangerButton}`}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Delete onboarding
+                </button>
+              )}
+              {saveError && (
+                <p className={styles.formError} role="alert">
+                  {saveError}
+                </p>
+              )}
+              {!saveError && savedNote && (
+                <p className={styles.savedNote} role="status">
+                  Saved.
+                </p>
+              )}
+            </div>
             <Link href="/internal/onboarding" className={styles.ghostButton}>
               {isEdit ? 'Back to onboardings' : 'Cancel'}
             </Link>
-            <button type="submit" className={styles.primaryButton} disabled={!ready || saving}>
+            <button
+              type="submit"
+              className={styles.primaryButton}
+              disabled={!ready || saving || statusBusy > 0}
+            >
               {saving ? 'Saving…' : isEdit ? 'Save changes' : 'Save onboarding'}
             </button>
           </div>
         </form>
+
+        {isEdit && existing && (
+          <div className={styles.afterForm}>
+            {workflowNotice && (
+              <p className={`${styles.notice} ${styles.noticeWarning} ${styles.spacedBottom}`} role="status">
+                {workflowNotice}
+              </p>
+            )}
+            <WorkflowList
+              groups={templateGroups(items)}
+              hasStartDate={Boolean(existing.startDate)}
+              disabled={saving}
+              onBusyChange={(delta) => setStatusBusy((n) => n + delta)}
+              onItemChange={(next) =>
+                setItems((list) => list.map((i) => (i.id === next.id ? next : i)))
+              }
+            />
+          </div>
+        )}
       </div>
       {confirmDelete && existing && (
         <ConfirmDialog

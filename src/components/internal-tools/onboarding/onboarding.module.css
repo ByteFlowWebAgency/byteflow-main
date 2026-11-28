@@ -519,13 +519,21 @@
 .formError {
   font-size: 13px;
   color: var(--bf-color-error);
-  margin-right: auto;
 }
 
 .savedNote {
   font-size: 13px;
   color: var(--bf-color-cyan-soft);
+}
+
+/* Left side of the footer: the destructive action plus the save status. */
+.formActionsLead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
   margin-right: auto;
+  min-width: 0;
 }
 
 /* ---- onboardings list -------------------------------------------------------------- */
@@ -610,10 +618,126 @@
 
 .dangerButton {
   color: var(--bf-color-error);
-  margin-right: auto;
 }
 
 .dangerButton:hover {
   color: var(--bf-color-error);
   border-color: var(--bf-color-error);
+}
+
+/* ---- workflow (phase 5) ------------------------------------------------------------ */
+
+.workflowGroup + .workflowGroup {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bf-color-line);
+}
+
+.groupTitle {
+  font-family: var(--bf-font-display);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+  margin-bottom: 10px;
+}
+
+.phaseBlock + .phaseBlock {
+  margin-top: 14px;
+}
+
+.phaseTitle {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+  margin-bottom: 8px;
+}
+
+.itemList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.itemRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 170px;
+  align-items: center;
+  gap: 8px 16px;
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 10px 14px;
+}
+
+.itemMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.itemTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+}
+
+.itemMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--bf-color-fg-soft);
+}
+
+.itemDue,
+.itemStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.itemDueLabel {
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.itemStatus .select {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.itemActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.smallButton {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .itemRow {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .itemMain {
+    grid-column: 1 / -1;
+  }
+}
+
+.afterForm {
+  margin-top: 24px;
+}
+
+.spacedBottom {
+  margin-bottom: 12px;
 }

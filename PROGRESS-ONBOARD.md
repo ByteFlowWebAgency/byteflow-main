@@ -307,3 +307,135 @@ The session-pooler URL is the route that worked historically (`da80680:docs/phas
 - **P9:** the header overflows from 721 to 1267 px (above).
 - **P10:** in light chrome, every internal page logs a React hydration-mismatch error, shown as the dev overlay's "1 Issue". The pre-paint script sets `data-bf-chrome` before hydration. Reproduced on `/internal/crm` and `/internal/budgets`.
 - **P11:** in light chrome, native checkboxes and radios render dark, because the document's `color-scheme` stays `dark`. The CRM's New deal form looks the same (`compare-crm-newdeal-1280-light.png`). The CRM's disabled primary button is nearly invisible in light mode; the onboarding copy uses a token there.
+
+---
+
+## Phase 5: Workflow templates
+
+- **Date:** 2026-11-27
+- **Commit:** the commit that adds this entry (`git log -1 --format=%h -- src/lib/onboarding/generate.ts`).
+
+### What was built
+
+**Template registry** (`src/lib/onboarding/templates/`):
+- `website.ts`, with the phases in order: Requirement building, Planning, Meeting timeline, Delivery timeline. It has 10 placeholder items and `// TODO(tyrone): fill in remaining SDLC phases`.
+- `seo.ts`, with one placeholder phase, "SEO setup", holding 2 items and a `TODO(tyrone)`.
+- `index.ts`, which holds `TEMPLATES` and `PHASE_ORDER`.
+
+**Template entries.** Each entry has a stable `key`, `phase`, `title`, `kind`, `placeholder: true` and a due rule:
+- `start + days`;
+- `delivery + days`, where delivery = start + the onboarding's window × 7;
+- `cadence × MEETING_CADENCE_DAYS`.
+
+**Named constants** (`src/lib/onboarding/defaults.ts`):
+- `DEFAULT_DELIVERY_WEEKS = 8`, editable per onboarding in the new Schedule step;
+- `MEETING_CADENCE_DAYS = 7`.
+
+**Engine** (`src/lib/onboarding/generate.ts`, pure). **THE REGENERATION RULE** is documented at the top of that file:
+1. Create missing template items.
+2. Refresh the template-owned fields (phase, title, kind, placeholder, due date) of existing ones. **Status and the linked document are never touched.**
+3. For a service that is no longer selected:
+   - items with **no progress** (not started, no document) are **deleted**, since nothing is lost and re-selecting recreates them;
+   - items **with progress** are **kept and flagged** `serviceRemoved`, never silently deleted.
+4. Plan-derived items (`source: 'plan'`) are never touched.
+
+**Backstop.** The database's unique `(onboarding_id, template_key)` makes duplicates impossible even under races.
+
+**Dates** (`src/lib/onboarding/dates.ts`): UTC calendar maths on `YYYY-MM-DD`, so there is no DST or timezone drift.
+
+**UI:**
+- A **Schedule** step (04): the start date through the existing `DatePicker`, plus the website delivery window in weeks (1 to 104).
+- Saving runs generation (`syncWorkflow` in `OnboardingApp.tsx`). It is idempotent, so "Save again" retries a partial failure.
+- **Workflow** section (`WorkflowList.tsx`):
+  - grouped by service, then by phase in template order, plus a "Removed services" group;
+  - each item shows its kind, a **Placeholder** badge, the due date (or "No date" with a notice), and a labelled **Status** select that saves immediately.
+
+### Gate evidence
+
+**Lint, typecheck, build.** Lint ✔ and tsc ✔. `next build --experimental-build-mode=compile` ✔. A full build is Contentful-blocked as in the baseline.
+
+**Engine checks** (`qa/phase5-engine.ts`, bundled with esbuild and run in Node against the real `generate.ts`). **28 / 28 passed:**
+- **Website only** gives the 10 website items and nothing else. **SEO only** gives the 2 SEO items. **Both** gives 12, with no duplicate keys.
+- **Idempotence:** a second and a third save produce `create=0 update=0 remove=0`, and the item set is deep-equal (ids and contents).
+- **Removing Website** with Kickoff in progress, Sitemap done and Discovery holding a linked document:
+  - those 3 are kept, flagged, and keep their status and link;
+  - the other 7 untouched website items are deleted;
+  - SEO is untouched.
+- **Re-adding Website** recreates the 7, clears the flags, and keeps the ids and statuses. Plan items are never touched.
+- **Dates:**
+
+  | Case | Result |
+  | --- | --- |
+  | 2026-01-28 + 3 | 2026-01-31 |
+  | 2026-01-28 + 7 | **2026-02-04** (month boundary) |
+  | 2026-12-28 + 7 | **2027-01-04** (year boundary) |
+  | 2026-12-28 + 14 | 2027-01-11 |
+  | Delivery from 2026-12-01 + 8 weeks | 2027-01-26 |
+  | Delivery − 7 | 2027-01-19 |
+  | Cadence 1 | 2026-12-08 |
+  | Leap year: 2028-02-25 + 7 | 2028-03-03 |
+  | No start date | every due date is null |
+
+- **Window 8 → 10 weeks** changes only the two delivery-relative items, and only their `dueDate`, by +14 days. **Cadence 7 → 9** changes only the cadence item.
+
+**Constant demonstration** (edit, regenerate, diff, revert): `DEFAULT_DELIVERY_WEEKS` 8 → 10 in `defaults.ts`.
+- The generated-set diff shows exactly two lines: `pre-launch-review` 2027-01-19 → 2027-02-02, and `launch` 2027-01-26 → 2027-02-09.
+- Everything else is identical.
+- Reverted; the file is byte-identical to before.
+
+**One-entry demonstration** (add, regenerate, revert): one 8-line object added to `WEBSITE_TEMPLATE` (`planning.analytics-setup`).
+- The generated-set diff shows exactly one new item.
+- Re-saving an existing onboarding gives `create=1 update=0 remove=0`.
+- Reverted; `website.ts` and the generated set are byte-identical to before.
+
+**End to end** (`qa/phase5-browser.mjs`, Edge, local stack). **22 / 22 passed:**
+- The start date is picked through the DatePicker UI (Dec 28, 2026). Saving Both generates **12** items with no duplicates.
+- The groups are "Custom Website" and "SEO", and the phases appear in template order. **All 12 carry a visible "Placeholder" badge.**
+- Due dates as rendered:
+  - Kickoff: December 30, 2026;
+  - Requirements document: **January 4, 2027** (year boundary);
+  - Site goes live: February 22, 2027.
+- **Re-saving unchanged keeps the same 12 ids.** Status changes persist across reload.
+- SEO only leaves 4 items: 2 SEO plus the in-progress Kickoff and the done Sitemap. Those two are flagged and shown under **"Removed services"** with a "Service removed" badge.
+- Both again gives 12, with flags cleared and statuses kept.
+- Window 8 → 10 moves only the two delivery items; "Site goes live" shows March 8, 2027.
+- No horizontal overflow at 1440 light, 700 light or 700 dark.
+- Deleting the onboarding cascades its items.
+
+**Screenshots** are in `docs/onboarding-qa/phase5/` (gitignored).
+
+**Regression.** The phase 4 browser suite was re-run after these changes: **43 / 43**.
+
+### Notes and deviations
+
+- **Due dates are derived and refreshed on each save** from the start date and window. Hand-editing a due date isn't offered; the spec only asks for a changeable status.
+- **Where generation runs.** It runs client-side through the existing gated store routes, with no new API route. Cost: each save lists all `workflow_items` across all onboardings, because the generic list can't filter (recon R4). That's fine at the current scale.
+- **The tests ran from the scratchpad**, not from the repo. The repo has no test runner (recon R6), and I didn't add a dependency.
+
+### Adversarial review: findings and what was done
+
+A separate agent ran the real engine against a fake store that behaves like the database (whole-row upsert plus the unique key). All 6 findings reproduced; all are now fixed and re-verified.
+
+| # | Finding | Fix | Verified by |
+| --- | --- | --- | --- |
+| 1 | A Save could delete an item that had just gained progress, or overwrite a fresh status. Removes and updates came from a stale snapshot, and the status selects stayed live during Save. | **Save waits for in-flight status saves** (button disabled). **Status selects lock while saving.** **Every delete is re-checked against the server immediately before it happens** (only `not-started` with no document). After sync the UI re-reads the server's list. | `qa/phase5-review.mjs`, 4 checks |
+| 2 | A failed sync left stale rows on screen that could be written back | The error path re-reads the items; the message is corrected to "the workflow update didn't finish". | Code path; partial failure covered by idempotent retry |
+| 3 | **Past 1000 rows the unfiltered list is truncated** (PostgREST `max_rows`), so newer onboardings lost their workflow and every save failed | **Server-side filtered list.** `LIST_FILTERS` in `storage/types.ts` allows only `workflow_items`/`setup_plans` by `onboardingId` and `onboardings` by `organizationId`. `handleList` applies the filter with `.eq()` via `listEntitiesBy`, and `createStore().listBy()` calls it. A non-uuid value, an unknown field or several params return 400 `VALIDATION`, never a silent full list. Requests with no query string are unchanged. | With **1,100 unrelated rows seeded**, the unfiltered list returns 1000 while the new onboarding still generates its 12 items. `qa/phase5-api.mjs` 8 / 8 (filter, 400s, 401). |
+| 4 | A create-mode generation failure was silent | Redirect with `?workflow=failed`. **On load, a dry run of the rule detects any drift** and shows "out of date, press Save" or "generation failed, press Save to retry". A successful save drops the one-shot query flags. | `qa/phase5-review.mjs`: failure notice, recovery, flag dropped on reload, drift after a manually deleted item, repair |
+| 5 | An item whose key left the template kept a stale "Service removed" flag after its service was re-selected | The flag now tracks its service in both directions | Engine checks, now 31 / 31 (+3) |
+| 6 | The `defaults.ts` comment overclaimed | Reworded: changing the default affects onboardings created afterwards; existing ones keep their stored window | n/a |
+
+**Known limit, documented in `syncWorkflow`.** Two tabs editing the **same** item at the same moment is last-write-wins, because the layer does whole-row upserts. A field-scoped jsonb merge would need a database function; that's left for later.
+
+**Pre-existing, not fixed:** the unfiltered `listEntities` cap of 1000 rows also applies to the CRM's own lists (**P12**). It affects the CRM once a table passes 1000 rows.
+
+### Regression after the review fixes
+
+| Suite | Result |
+| --- | --- |
+| Phase 3 API | 67 / 67 |
+| Phase 4 browser | 43 / 43 |
+| Phase 5 browser | 22 / 22 |
+| Filter API | 8 / 8 |
+| Engine | 31 / 31 |
+| Review | 10 / 10 |

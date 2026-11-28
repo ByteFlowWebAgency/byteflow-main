@@ -144,6 +144,21 @@ export async function listEntities(entity: EntityName): Promise<Row[]> {
   return (data ?? []).map((row) => row.data as Row);
 }
 
+/** List rows whose extracted `column` equals `value` (see LIST_FILTERS in types.ts). */
+export async function listEntitiesBy(
+  entity: EntityName,
+  column: string,
+  value: string,
+): Promise<Row[]> {
+  const { data, error } = await getClient()
+    .from(entity)
+    .select('data')
+    .eq(column, value)
+    .order('created_at', { ascending: true });
+  if (error) throw new UpstreamError(error.message);
+  return (data ?? []).map((row) => row.data as Row);
+}
+
 export async function getEntity(
   entity: EntityName,
   id: string,

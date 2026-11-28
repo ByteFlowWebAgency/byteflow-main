@@ -32,12 +32,26 @@ export const CRM_ENTITIES = [
 
 export type CrmEntityName = (typeof CRM_ENTITIES)[number];
 
+/**
+ * Server-side list filters a GET may use (`?<field>=<uuid>`), per entity: record field →
+ * extracted column. Exists because the unfiltered list is capped by PostgREST's max_rows
+ * (1000) — a per-onboarding read must never depend on every other onboarding's row count.
+ * Anything not listed here is rejected with VALIDATION rather than silently ignored.
+ */
+export const LIST_FILTERS: Partial<Record<EntityName, Record<string, string>>> = {
+  onboardings: { organizationId: 'organization_id' },
+  workflow_items: { onboardingId: 'onboarding_id' },
+  setup_plans: { onboardingId: 'onboarding_id' },
+};
+
 export function isCrmEntity(value: string): value is CrmEntityName {
   return (CRM_ENTITIES as readonly string[]).includes(value);
 }
 
 export interface EntityStore<T extends { id: string }> {
   list(): Promise<T[]>;
+  /** Server-side filtered list; only the fields in LIST_FILTERS for this entity. */
+  listBy(field: string, value: string): Promise<T[]>;
   get(id: string): Promise<T | null>;
   /** Create or update (upsert on id). */
   save(entity: T): Promise<void>;

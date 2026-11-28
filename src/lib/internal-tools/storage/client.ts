@@ -69,6 +69,9 @@ export function createStore<T extends { id: string }>(
   return {
     list: () => request<T[]>(base),
 
+    listBy: (field: string, value: string) =>
+      request<T[]>(`${base}?${new URLSearchParams({ [field]: value })}`),
+
     async get(id: string): Promise<T | null> {
       try {
         return await request<T>(`${base}/${encodeURIComponent(id)}`);
