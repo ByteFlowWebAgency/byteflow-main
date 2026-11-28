@@ -41,6 +41,13 @@ const gh = (method: Method, template: string, pattern: string): AllowRule => ({
   pattern: new RegExp(`^${pattern}$`),
 });
 
+const cf = (method: Method, template: string, pattern: string): AllowRule => ({
+  host: 'api.contentful.com',
+  method,
+  template: `${method} ${template}`,
+  pattern: new RegExp(`^${pattern}$`),
+});
+
 /** The complete list of endpoints stage 2 may call (GitHub: ONBOARD-12; Contentful:
  * ONBOARD-13). Nothing else is reachable — and there is no DELETE. */
 export const ALLOW_RULES: AllowRule[] = [
@@ -65,6 +72,14 @@ export const ALLOW_RULES: AllowRule[] = [
   gh('POST', '/repos/{owner}/{repo}/git/trees', `/repos/${SEG}/${SEG}/git/trees`),
   gh('POST', '/repos/{owner}/{repo}/git/commits', `/repos/${SEG}/${SEG}/git/commits`),
   gh('PATCH', '/repos/{owner}/{repo}/git/refs/heads/{branch}', `/repos/${SEG}/${SEG}/git/refs/heads/${SEG}`),
+  // Contentful (ONBOARD-13): app token, environment read, content types only. No entries,
+  // assets, users, spaces or API keys.
+  cf('POST', '/spaces/{s}/environments/{e}/app_installations/{app}/access_tokens', `/spaces/${SEG}/environments/${SEG}/app_installations/${SEG}/access_tokens`),
+  cf('GET', '/spaces/{s}', `/spaces/${SEG}`),
+  cf('GET', '/spaces/{s}/environments/{e}', `/spaces/${SEG}/environments/${SEG}`),
+  cf('GET', '/spaces/{s}/environments/{e}/content_types/{id}', `/spaces/${SEG}/environments/${SEG}/content_types/${SEG}`),
+  cf('PUT', '/spaces/{s}/environments/{e}/content_types/{id}', `/spaces/${SEG}/environments/${SEG}/content_types/${SEG}`),
+  cf('PUT', '/spaces/{s}/environments/{e}/content_types/{id}/published', `/spaces/${SEG}/environments/${SEG}/content_types/${SEG}/published`),
 ];
 
 /**

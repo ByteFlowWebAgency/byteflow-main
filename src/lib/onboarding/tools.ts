@@ -166,7 +166,7 @@ export const TOOL_REGISTRY = [
         howTo: {
           by: 'The client (an admin of the space)',
           steps: [
-            'Create the website space, or confirm an existing one. Use the master environment.',
+            'Create the website space, or confirm an existing one (normally the master environment).',
             'Open the ByteFlow Setup install link from ByteFlow and install the app in that space.',
             'Send ByteFlow the space ID: Settings → General settings.',
           ],
@@ -183,7 +183,7 @@ export const TOOL_REGISTRY = [
           by: "ByteFlow (with access to the client's space)",
           steps: [
             'In space {{space}}: Content model → Add content type, for each type the Setup panel lists, with its exact ID and fields. Save and publish each.',
-            'Or download the model file from the Setup panel and import it on your own machine: run contentful login, then contentful space import --space-id {{space}} --environment-id master --content-file <file> --content-model-only.',
+            'Or download the model file from the Setup panel and import it on your own machine: run contentful login, then contentful space import --space-id {{space}} --environment-id master --content-file <file> --content-model-only. Then publish each imported content type in the web app.',
           ],
           doneWhen: 'every listed content type is published.',
         },

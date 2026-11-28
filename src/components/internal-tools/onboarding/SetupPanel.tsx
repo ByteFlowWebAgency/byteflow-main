@@ -16,6 +16,8 @@ import type { ProvisionView, StepView } from '@/lib/onboarding/provision/executo
 import { FINISHED } from '@/lib/onboarding/run';
 import { renderBriefing } from '@/lib/onboarding/briefing';
 import type { Onboarding, RunParams, SetupPlan } from '@/lib/onboarding/types';
+import { cliImportFile, fieldListText, MODEL_IS_PLACEHOLDER, MODEL_VERSION, STARTER_MODEL } from '@/lib/onboarding/contentfulModel';
+import ContentfulConnect from './ContentfulConnect';
 import GithubConnect from './GithubConnect';
 import HowToDetails from './HowToDetails';
 import { errorMessage } from './stores';
@@ -52,8 +54,8 @@ function resultLinks(step: StepView) {
 }
 
 /** Offer a text file to save (the by-hand briefing files; rendered in the browser). */
-function download(path: string, content: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: 'text/markdown;charset=utf-8' }));
+function download(path: string, content: string, type = 'text/markdown;charset=utf-8') {
+  const url = URL.createObjectURL(new Blob([content], { type }));
   const a = document.createElement('a');
   a.href = url;
   a.download = path.split('/').pop() ?? path;
@@ -176,9 +178,11 @@ export default function SetupPanel({
       : needsDevelopers && chosen.length === 0
         ? 'Tick at least one developer to invite.'
         : null;
-  const startParams: RunParams = needsRepo
-    ? { github: { repoName: repoValue, collaborators: needsDevelopers ? chosen : [], permission: 'push' } }
-    : {};
+  const needsModel = willRun('contentful.import-model');
+  const startParams: RunParams = {
+    ...(needsRepo ? { github: { repoName: repoValue, collaborators: needsDevelopers ? chosen : [], permission: 'push' as const } } : {}),
+    ...(needsModel ? { contentful: { modelVersion: MODEL_VERSION, contentTypeIds: STARTER_MODEL.map((t) => t.id) } } : {}),
+  };
   // Instructions use the frozen parameters and connected accounts once they exist.
   const values: HowToValues = {
     ...howToValues,
@@ -187,7 +191,8 @@ export default function SetupPanel({
     org: data.accounts.github?.label ?? null,
     space: data.accounts.contentful?.label ?? null,
   };
-  const githubPending = Boolean(run?.steps.some((s) => s.stepId.startsWith('github.') && s.status !== 'skipped' && !FINISHED.includes(s.status)));
+  const githubPending = Boolean(run?.steps.some((s) => s.executor.startsWith('github.') && s.status !== 'skipped' && !FINISHED.includes(s.status)));
+  const contentfulPending = Boolean(run?.steps.some((s) => s.executor.startsWith('contentful.') && s.status !== 'skipped' && !FINISHED.includes(s.status)));
 
   return (
     <section className={styles.setupPanel} aria-label="Setup">
@@ -216,6 +221,15 @@ export default function SetupPanel({
               onboardingId={onboardingId}
               installUrl={data.options.githubInstallUrl}
               connected={data.accounts.github}
+              disabled={busy}
+              onSaved={refresh}
+            />
+          )}
+          {automatic && contentfulPending && (run.status === 'ready' || run.status === 'active') && (
+            <ContentfulConnect
+              onboardingId={onboardingId}
+              installUrl={data.options.contentfulInstallUrl}
+              connected={data.accounts.contentful}
               disabled={busy}
               onSaved={refresh}
             />
@@ -256,7 +270,8 @@ export default function SetupPanel({
                 {[
                   willRun('github.create-repo') && `Create private repository ${data.accounts.github?.label ?? '[organization]'}/${repoValue || '[name]'}`,
                   needsDevelopers && `invite ${chosen.length > 0 ? chosen.join(', ') : '[developers]'} with Write`,
-                  willRun('contentful.import-model') && 'set up the content model',
+                  needsModel &&
+                    `create and publish ${STARTER_MODEL.length} content types (${STARTER_MODEL.map((t) => t.id).join(', ')}${MODEL_IS_PLACEHOLDER ? ' — placeholder model' : ''}) in space ${data.accounts.contentful?.label ?? '[space]'}`,
                   willRun('claude-code.briefing-files') && 'commit 2 briefing files',
                 ]
                   .filter(Boolean)
@@ -305,6 +320,7 @@ export default function SetupPanel({
                   <div className={styles.setupStepMeta}>
                     {step.attempts > 0 && <span>Attempts: {step.attempts}</span>}
                     {step.adopted && <span>Already existed — adopted, nothing recreated.</span>}
+                    {step.stepId === 'contentful.import-model' && MODEL_IS_PLACEHOLDER && <span>Placeholder model ({MODEL_VERSION})</span>}
                     {step.doneBy && <span>Marked done by {step.doneBy}</span>}
                     {resultLinks(step).map((l) => (
                       <a key={l.href} className={styles.inlineLink} href={l.href} target="_blank" rel="noreferrer noopener">{l.label}</a>
@@ -330,6 +346,16 @@ export default function SetupPanel({
                   {open && (run.status === 'ready' || run.status === 'active') && (
                     <div className={styles.setupByHand}>
                       <HowToDetails id={step.stepId} label={titleOf(step.stepId)} values={values} summary="Do it by hand" open={!automatic || step.status === 'by-hand-required'} />
+                      {step.stepId === 'contentful.import-model' && (
+                        <div className={styles.connectRow}>
+                          <button type="button" className={styles.ghostButton} onClick={() => download('content-model.json', cliImportFile(), 'application/json')}>
+                            Download content-model.json (CLI import)
+                          </button>
+                          <button type="button" className={styles.ghostButton} onClick={() => download('content-model-fields.txt', fieldListText(), 'text/plain;charset=utf-8')}>
+                            Download the field list
+                          </button>
+                        </div>
+                      )}
                       {step.stepId === 'claude-code.briefing-files' && (
                         <div className={styles.connectRow}>
                           {renderBriefing(onboarding, howToValues.client ?? '[client name]').map((f) => (

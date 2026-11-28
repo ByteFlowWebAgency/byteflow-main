@@ -5,6 +5,8 @@
 import type { ExecutorKey } from '../types';
 import { isProductionBuild } from './config';
 import { fakeBehaviour, fakeProvisioner } from './fakes';
+import { contentfulConfigured } from './contentful/auth';
+import { contentModel } from './contentful/provisioner';
 import { githubConfigured } from './github/auth';
 import { commitBriefing, createRepo, grantAccess } from './github/provisioners';
 import type { Provisioner } from './types';
@@ -20,6 +22,8 @@ const REAL: Partial<Record<ExecutorKey, { provisioner: Provisioner; configured: 
   'github.create-repo': { provisioner: createRepo, configured: githubConfigured },
   'github.grant-access': { provisioner: grantAccess, configured: githubConfigured },
   'github.commit-briefing': { provisioner: commitBriefing, configured: githubConfigured },
+  // ONBOARD-13: the ByteFlow Setup Contentful app (App Framework).
+  'contentful.content-model': { provisioner: contentModel, configured: contentfulConfigured },
 };
 
 export function getProvisioner(executor: ExecutorKey, onboardingId: string): Provisioner | null {

@@ -32,7 +32,7 @@ import {
   toolForExecutor,
   withCompletion,
 } from '../run';
-import type { Onboarding, ProvisioningRun, RunParams, RunStep, SetupPlan, StepResult, ToolConnection } from '../types';
+import type { ConnectionAccount, Onboarding, ProvisioningRun, RunParams, RunStep, SetupPlan, StepResult, ToolConnection } from '../types';
 import {
   accountAllowed,
   allowedCollaborators,
@@ -41,7 +41,9 @@ import {
   provisioningEnabled,
   STEP_DEADLINE_MS,
 } from './config';
+import { MODEL_VERSION, STARTER_MODEL } from '../contentfulModel';
 import { suggestedRepoName } from '../howto';
+import { contentfulAppId } from './contentful/auth';
 import { githubAppSlug } from './github/auth';
 import { createOutbound } from './http';
 import { getProvisioner } from './registry';
@@ -198,6 +200,8 @@ export interface ProvisionView {
   options: {
     /** "https://github.com/apps/<slug>/installations/new", when the app is configured. */
     githubInstallUrl: string | null;
+    /** Contentful app definition id, for the install deeplink (not a secret). */
+    contentfulInstallUrl: string | null;
     /** GitHub accounts that may be invited (ONBOARDING_GITHUB_COLLABORATORS). */
     collaborators: string[];
     suggestedRepoName: string | null;
@@ -254,6 +258,7 @@ function view(l: Loaded, run: ProvisioningRun | null, actor: Actor, busy: boolea
     approved: approvalValid(l),
     options: {
       githubInstallUrl: githubAppSlug() ? `https://github.com/apps/${githubAppSlug()}/installations/new` : null,
+      contentfulInstallUrl: contentfulAppId() ? `https://app.contentful.com/deeplink?link=apps&id=${encodeURIComponent(contentfulAppId()!)}` : null,
       collaborators: allowedCollaborators(),
       suggestedRepoName: suggestedRepoName(l.clientName),
     },
@@ -335,6 +340,9 @@ export async function startRun(onboardingId: string, actor: Actor, params: RunPa
     const runs = (id: string) => run.steps.some((x) => x.stepId === id && x.status !== 'skipped');
     const needsGithub = runs('github.create-repo') || runs('github.grant-access') || runs('claude-code.briefing-files');
     if (needsGithub && !params.github) return refuse(400, 'VALIDATION', 'Enter the repository name before starting.');
+    // The content model is this server's, not the browser's: always the current starter model.
+    if (runs('contentful.import-model')) params = { ...params, contentful: { modelVersion: MODEL_VERSION, contentTypeIds: STARTER_MODEL.map((t) => t.id) } };
+    else delete params.contentful;
     if (runs('github.grant-access') && (params.github?.collaborators.length ?? 0) === 0) {
       return refuse(400, 'VALIDATION', 'Tick at least one developer to invite.');
     }
@@ -419,7 +427,7 @@ export async function executeStep(onboardingId: string, stepId: string, actor: A
       if (checked.state === 'done') {
         step = { ...step, status: 'succeeded', adopted: true, result: checked.result, finishedAt: now() };
         delete step.error;
-        run = appendRunLog(replaceStep(run, step), { event: 'adopted', actor: actor.email, stepId, detail: 'Already done (proven ours by stored ids) — adopted, nothing recreated.' }, now());
+        run = appendRunLog(replaceStep(run, step), { event: 'adopted', actor: actor.email, stepId, detail: 'Already done — adopted, nothing recreated.' }, now());
       } else if (checked.state === 'conflict') {
         step = { ...step, status: 'blocked', error: http.redact(checked.reason), finishedAt: now() };
         run = appendRunLog(replaceStep(run, step), { event: 'blocked', actor: actor.email, stepId, detail: http.redact(checked.reason) }, now());
@@ -493,34 +501,36 @@ async function preflight(l: Loaded, stepId: string, actor: string) {
 
 // ---- connections (ONBOARD-12) ----------------------------------------------------------------
 
+/** The account a connection points at (what must not silently change mid-run). */
+function accountKey(a: ConnectionAccount): string {
+  return a.kind === 'github' ? `github:${a.accountId}` : `contentful:${a.spaceId}/${a.environmentId}`;
+}
+
 /**
- * Store a verified GitHub connection under the step lock (so it can't race a step marking
- * the old one revoked). Switching to a DIFFERENT organization is refused while the current
- * approval's run has already done GitHub work: later steps would act on the wrong account.
+ * Store a verified connection under the step lock (so it can't race a step marking the old
+ * one revoked). Switching to a DIFFERENT account is refused while the current approval's
+ * run has already done work with that tool: later steps would act on the wrong account.
  */
-export async function saveGithubConnection(
-  onboardingId: string,
-  account: { installationId: number; accountId: number; accountLogin: string },
-  actor: Actor,
-): Promise<Outcome<ToolConnection>> {
+export async function saveConnection(onboardingId: string, account: ConnectionAccount, actor: Actor): Promise<Outcome<ToolConnection>> {
+  const toolId = account.kind;
   const result = await withLock(onboardingId, 'connect', actor.email, async () => {
     const l = await load(onboardingId);
     if (!l.onboarding) return refuse(404, 'NOT_FOUND', 'No onboarding with that id.');
-    const existing = l.connections.find((c) => c.toolId === 'github');
-    const switching = existing && existing.account.kind === 'github' && existing.account.accountId !== account.accountId;
-    const githubWorkDone = l.runs.some(
-      (r) => isActive(r) && r.steps.some((s) => s.executor.startsWith('github.') && (s.attempts > 0 || s.status === 'succeeded')),
+    const existing = l.connections.find((c) => c.toolId === toolId);
+    const switching = existing && accountKey(existing.account) !== accountKey(account);
+    const workDone = l.runs.some(
+      (r) => isActive(r) && r.steps.some((s) => toolForExecutor(s.executor) === toolId && (s.attempts > 0 || s.status === 'succeeded')),
     );
-    if (switching && githubWorkDone) {
-      return refuse(409, 'ACCOUNT_CHANGE', `This setup already worked in “${(existing!.account as { accountLogin: string }).accountLogin}”. Switching to another organization mid-run isn’t allowed — change the plan and approve again first.`);
+    if (switching && workDone) {
+      return refuse(409, 'ACCOUNT_CHANGE', 'This setup already did work in the connected account. Switching to another account mid-run isn’t allowed — change the plan and approve again first.');
     }
     const now = new Date().toISOString();
     const record: ToolConnection = {
       id: existing?.id ?? crypto.randomUUID(),
       onboardingId,
-      toolId: 'github',
+      toolId,
       status: 'connected',
-      account: { kind: 'github', ...account },
+      account,
       connectedBy: actor.email,
       connectedAt: now,
       createdAt: existing?.createdAt ?? now,

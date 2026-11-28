@@ -14,6 +14,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 10 | `ONBOARD-10-REGISTRY-DATA.md` | ✅ Complete. Migration on the **local stack only**; live commands for Tyrone below |
 | 11 | `ONBOARD-11-EXECUTOR.md` | ✅ Complete (fake provisioners; no outbound calls) |
 | 12 | `ONBOARD-12-GITHUB.md` | ✅ Built and contract-tested against a **local mock** of GitHub. **Sandbox run not done:** it needs Tyrone to register the app and go ahead |
+| 13 | `ONBOARD-13-CONTENTFUL.md` | ✅ Built and contract-tested against a **local mock** of Contentful. **Sandbox run not done:** it needs Tyrone to register the app and go ahead |
 
 Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
@@ -1311,3 +1312,90 @@ All of these were fixed, and the fixes are tested:
    - the connect card has `role="group"`;
    - the client name is tidied in the briefing files;
    - the `http.ts` header comment is updated.
+
+---
+
+## Phase 13: Contentful provisioner
+
+This phase builds the content-model step. **No request was sent to the real Contentful.** Every test used a local mock of the Management API. The **sandbox run isn't done**: it needs Tyrone's go-ahead, a registered app and a practice space.
+
+### What was built
+
+- **Starter model** (`src/lib/onboarding/contentfulModel.ts`, pure). This is the **placeholder** set, marked `TODO(tyrone)` (S2.12), with fixed ids: `seoMetadata`, `page`, `navigation` and `siteSettings`, version `0.1-placeholder`. The same model renders a `contentful space import` file and a field list for the by-hand path.
+- **App identity** (`provision/contentful/auth.ts`):
+  - an RS256 JWT with `iss` set to the app definition id and at most 10 minutes' life, exchanged for an app access token for one space environment (`POST …/app_installations/{app}/access_tokens`);
+  - the token is in memory only and registered for redaction;
+  - a 403 or 404 means not installed or revoked;
+  - a 401 means our key or id is misconfigured (permanent).
+  
+  The reviewer confirmed that the JWT claims, the path and the response field match `contentful-management`'s `createAppAccessToken` in `node_modules`.
+- **Connect** (`POST /api/onboarding/connections`, `toolId: 'contentful'`):
+  - `check` proves the installation (the token exchange works only there), reads the environment (it must be `ready`) and, best effort, the space's own name;
+  - `save` stores the space id, environment id, app definition id and label under the step lock.
+  
+  It uses the same gates as GitHub: kill switch, allow-list, configured, and the sandbox rule on the space id. Switching spaces mid-run is refused.
+- **Provisioner** `contentful.content-model`. For each type:
+  - absent → `PUT`, then publish;
+  - present, **identical** (name, description, display field, and fields including validations and defaults) and published → adopt;
+  - identical but unpublished → publish;
+  - different, even only in a draft → **conflict**, never overwritten or published;
+  - a `409 VersionMismatch` → re-read and decide again (bounded), never forced.
+  
+  Requests are paced at about 6 per second, and a 429 uses `X-Contentful-RateLimit-Reset`. If the server's app id differs from the one the space was connected with, that's a permanent config error, not "revoked".
+- **Outbound:** 6 Contentful rules — the token, `GET` space, `GET` environment, `GET`/`PUT` content type, and publish. No entries, assets, users, spaces writes or API keys, and **no `DELETE`**.
+- **Start setup:** the **server** freezes the content-model parameters (current version and ids) and ignores whatever the browser sends.
+- **UI:**
+  - the Contentful connect card, with the install deeplink, space ID and environment, Check, and a confirm that shows the space name where it can be read;
+  - the Start form names the 4 types, "placeholder model" and the space;
+  - the step shows "Placeholder model (0.1-placeholder)";
+  - by hand: download `content-model.json` (CLI import) and the field list.
+  
+  The `howTo` now says to publish after a CLI import.
+- **S2.8 is not triggered.** Nothing so far shows the app path can't work; the sandbox decides. If it fails, removing `executor` from `contentful.import-model` makes it a checklist item with the downloads above. No token fallback exists.
+
+### Gate evidence
+
+| Suite | Result |
+| --- | --- |
+| `phase13-contract.ts` (in-process mock) | **20 / 20** |
+| `phase13-e2e.ts` (real routes and a short UI check, dev server → loopback mock) | **16 / 16**, twice after the review fixes |
+| Regression: phase 12 contract and e2e; phase 10 browser and engine; phase 11 engine, API and browser | all pass |
+
+Spec gate items:
+
+- **Contract tests:**
+  - absent → created and published;
+  - identical → adopted with **0 writes**;
+  - different → conflict with **0 writes**: a changed field, a draft that only adds a validation, or a changed description;
+  - `409 VersionMismatch` → re-read and published with the current version;
+  - 429 with the reset header → retryable, not before about 7 s;
+  - app not installed → connect refused;
+  - app uninstalled later → `revoked`.
+- **End to end:**
+  - connect → start → 4 types created and published;
+  - re-approval → re-run → **every type adopted, 0 writes**;
+  - a type renamed by hand → **blocked**, nothing overwritten;
+  - uninstalled → failed and revoked;
+  - a space not on the sandbox list → 403 before any call.
+- **The only way out:** only `http.ts` calls `fetch`. There's no `DELETE` in the rules, and the mock never received one.
+- **No secrets:** no app token appears in any result, error, database row or the server log; the minted values were searched for.
+- **Lint, typecheck and `next build`:** pass.
+- **Sandbox run: NOT DONE.** It needs, from Tyrone:
+  - the Contentful app definition registered in the organization he chooses;
+  - its key pair;
+  - a practice space with the app installed;
+  - his explicit go-ahead.
+  
+  It settles the one unverifiable vendor point: whether a Free or Lite organization can install another organization's app.
+
+### Adversarial review: findings and what was done
+
+1. **The confirm step didn't identify the space.** Fixed: the space name is read when the app may, the space ID and environment are shown, and Tyrone is told to match the ID to what the client sent.
+2. **"Identical" ignored validations, defaults and the description,** so a client's draft could be published. Fixed: those are compared, so any difference is a conflict.
+3. **The browser could send an empty or stale model.** Fixed: the server sets the parameters.
+4. **A wrong app id on our side could mark a client's connection revoked.** Fixed: an app-id mismatch is a permanent config error; connect says "not installed — or this server's app id is wrong".
+5. **Smaller fixes:**
+   - `run()` checks that the environment is ready, and paces that read;
+   - `environmentId` is validated, and the id pattern refuses `.` and `..`;
+   - the "adopted" log text no longer claims stored-id proof;
+   - the `howTo` adds "publish after import", and the environment wording isn't hard-coded to master.

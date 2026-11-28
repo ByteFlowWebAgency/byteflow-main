@@ -17,12 +17,14 @@ import {
   UpstreamError,
 } from '@/lib/internal-tools/storage/server';
 import type { StorageErrorCode } from '@/lib/internal-tools/storage/types';
-import type { Onboarding, ToolConnection } from '@/lib/onboarding/types';
+import type { ConnectionAccount, Onboarding, ToolConnection } from '@/lib/onboarding/types';
 import { accountAllowed, isProvisioner, provisioningEnabled } from '@/lib/onboarding/provision/config';
 import { createOutbound, redact } from '@/lib/onboarding/provision/http';
 import { githubConfigured } from '@/lib/onboarding/provision/github/auth';
 import { lookupInstallation } from '@/lib/onboarding/provision/github/connect';
-import { saveGithubConnection } from '@/lib/onboarding/provision/executor';
+import { saveConnection } from '@/lib/onboarding/provision/executor';
+import { contentfulAppId, contentfulConfigured } from '@/lib/onboarding/provision/contentful/auth';
+import { checkSpace } from '@/lib/onboarding/provision/contentful/provisioner';
 import { PermanentError, RetryableError, RevokedError } from '@/lib/onboarding/provision/types';
 
 export const runtime = 'nodejs';
@@ -79,10 +81,13 @@ export async function GET(request: NextRequest) {
 //   → the installation the server found for that org, verified (nothing stored).
 // POST { action: 'save', onboardingId, toolId: 'github', org, installationId }
 //   → re-verified and stored, after Tyrone confirmed the organization shown.
+// POST { action: 'check' | 'save', onboardingId, toolId: 'contentful', spaceId, environmentId? }
+//   → the app token exchange proves ByteFlow Setup is installed in that space environment.
 // A lookup is an outbound call, so it sits behind the same switches as a setup step: kill
 // switch, allow-list, and the sandbox rule for the organization.
 
 const ORG_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
+const CF_ID_RE = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,64}$/;
 
 export async function POST(request: NextRequest) {
   const user = await getCurrentInternalUser();
@@ -94,46 +99,58 @@ export async function POST(request: NextRequest) {
   } catch {
     return fail(400, 'VALIDATION', 'Request body must be JSON.');
   }
-  const { action, onboardingId, toolId, org, installationId } = body;
+  const { action, onboardingId, toolId, org, installationId, spaceId } = body;
+  if (body.environmentId !== undefined && typeof body.environmentId !== 'string') return fail(400, 'VALIDATION', 'environmentId must be text.');
+  const environmentId = typeof body.environmentId === 'string' && body.environmentId.trim() ? body.environmentId.trim() : 'master';
   if (typeof onboardingId !== 'string' || !UUID_RE.test(onboardingId)) return fail(400, 'VALIDATION', 'onboardingId must be a uuid.');
-  if (toolId !== 'github') return fail(400, 'VALIDATION', 'Only GitHub can be connected here.');
+  if (toolId !== 'github' && toolId !== 'contentful') return fail(400, 'VALIDATION', 'Only GitHub and Contentful can be connected.');
   if (action !== 'check' && action !== 'save') return fail(400, 'VALIDATION', 'action must be check or save.');
-  if (typeof org !== 'string' || !ORG_RE.test(org)) return fail(400, 'VALIDATION', 'Enter the organization name as it appears after github.com/.');
+  if (toolId === 'github' && (typeof org !== 'string' || !ORG_RE.test(org))) {
+    return fail(400, 'VALIDATION', 'Enter the organization name as it appears after github.com/.');
+  }
+  if (toolId === 'contentful' && (typeof spaceId !== 'string' || !CF_ID_RE.test(spaceId) || !CF_ID_RE.test(environmentId))) {
+    return fail(400, 'VALIDATION', 'Enter the space ID (Settings → General settings) and the environment (usually master).');
+  }
   const email = user.email ?? user.id;
   if (!provisioningEnabled()) return fail(503, 'OFF', 'Automatic setup is off on this server, so connections can’t be checked.');
   if (!isProvisioner(email)) return fail(403, 'NOT_ALLOWED', 'You aren’t on the list of people who can run automatic setup.');
-  if (!githubConfigured()) return fail(503, 'NOT_CONFIGURED', 'The ByteFlow Setup GitHub App isn’t configured on this server.');
-  if (!accountAllowed(org)) {
+  if (toolId === 'github' ? !githubConfigured() : !contentfulConfigured()) {
+    return fail(503, 'NOT_CONFIGURED', `The ByteFlow Setup ${toolId === 'github' ? 'GitHub App' : 'Contentful app'} isn’t configured on this server.`);
+  }
+  const identifier = toolId === 'github' ? (org as string) : (spaceId as string);
+  if (!accountAllowed(identifier)) {
     return fail(403, 'NOT_SANDBOX', 'This server may only connect the practice (sandbox) accounts listed in its settings.');
   }
 
   try {
     const onboarding = (await getEntity('onboardings', onboardingId)) as unknown as Onboarding | null;
     if (!onboarding) return fail(404, 'NOT_FOUND', 'No onboarding with that id.');
-    if (!onboarding.tools.some((t) => t.toolId === 'github')) return fail(409, 'NOT_SELECTED', 'GitHub isn’t one of this onboarding’s tools.');
+    if (!onboarding.tools.some((t) => t.toolId === toolId)) return fail(409, 'NOT_SELECTED', 'That tool isn’t one of this onboarding’s tools.');
 
-    const found = await lookupInstallation(createOutbound(), org);
-    if (!found.ok) return fail(409, 'NOT_FOUND_ON_GITHUB', found.reason);
-    const inst = found.installation;
-    if (action === 'check') {
-      return NextResponse.json({
-        data: { accountLogin: inst.accountLogin, installationId: inst.installationId, repositorySelection: inst.repositorySelection },
-      }, { headers: { 'cache-control': 'no-store' } });
+    let account: ConnectionAccount;
+    if (toolId === 'github') {
+      const found = await lookupInstallation(createOutbound(), org as string);
+      if (!found.ok) return fail(409, 'NOT_FOUND_ON_GITHUB', found.reason);
+      const inst = found.installation;
+      if (action === 'check') {
+        return NextResponse.json({ data: { accountLogin: inst.accountLogin, installationId: inst.installationId, repositorySelection: inst.repositorySelection } }, { headers: { 'cache-control': 'no-store' } });
+      }
+      if (installationId !== inst.installationId) return fail(409, 'CHANGED', 'The installation changed since you checked it. Check again before saving.');
+      account = { kind: 'github', installationId: inst.installationId, accountId: inst.accountId, accountLogin: inst.accountLogin };
+    } else {
+      const found = await checkSpace(createOutbound(), spaceId as string, environmentId);
+      if (!found.ok) return fail(409, 'NOT_INSTALLED', found.reason);
+      if (action === 'check') {
+        return NextResponse.json({ data: { spaceId, environmentId, label: found.label, spaceName: found.spaceName } }, { headers: { 'cache-control': 'no-store' } });
+      }
+      account = { kind: 'contentful', spaceId: spaceId as string, environmentId, appDefinitionId: contentfulAppId()!, label: found.label.slice(0, 200) };
     }
-    if (installationId !== inst.installationId) {
-      return fail(409, 'CHANGED', 'The installation changed since you checked it. Check again before saving.');
-    }
-    const saved = await saveGithubConnection(
-      onboardingId,
-      { installationId: inst.installationId, accountId: inst.accountId, accountLogin: inst.accountLogin },
-      { email },
-    );
+    const saved = await saveConnection(onboardingId, account, { email });
     if (!saved.ok) return fail(saved.status, saved.code, saved.message);
-    const record = saved.value;
-    return NextResponse.json({ data: summarize(record) }, { headers: { 'cache-control': 'no-store' } });
+    return NextResponse.json({ data: summarize(saved.value) }, { headers: { 'cache-control': 'no-store' } });
   } catch (error) {
     if (error instanceof RetryableError || error instanceof PermanentError || error instanceof RevokedError) {
-      return fail(502, 'GITHUB', redact(error.message));
+      return fail(502, 'VENDOR', redact(error.message));
     }
     if (error instanceof InvalidRecordError) return fail(400, 'VALIDATION', error.message);
     const message = error instanceof UpstreamError ? `Database request failed: ${error.message}` : 'Request failed.';

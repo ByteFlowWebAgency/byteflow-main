@@ -102,13 +102,15 @@ export function postProvisioning<T>(body: {
   return request<T>('/api/onboarding/provision', { method: 'POST', body: JSON.stringify(body) });
 }
 
-/** Check or save a GitHub connection (POST /api/onboarding/connections). */
+/** Check or save a GitHub or Contentful connection (POST /api/onboarding/connections). */
 export function postConnection<T>(body: {
   action: 'check' | 'save';
   onboardingId: string;
-  toolId: 'github';
-  org: string;
+  toolId: 'github' | 'contentful';
+  org?: string;
   installationId?: number;
+  spaceId?: string;
+  environmentId?: string;
 }): Promise<T> {
   return request<T>('/api/onboarding/connections', { method: 'POST', body: JSON.stringify(body) });
 }
