@@ -12,6 +12,7 @@ import {
   getEntity,
   listEntitiesBy,
   releaseStepLock,
+  removeEntity,
   saveEntity,
   saveEntityIfUnchanged,
   stepLockBusy,
@@ -32,7 +33,7 @@ import {
   toolForExecutor,
   withCompletion,
 } from '../run';
-import type { ConnectionAccount, Onboarding, ProvisioningRun, RunParams, RunStep, SetupPlan, StepResult, ToolConnection } from '../types';
+import type { ConnectableToolId, ConnectionAccount, Onboarding, ProvisioningRun, RunParams, RunStep, SetupPlan, StepResult, ToolConnection } from '../types';
 import {
   accountAllowed,
   allowedCollaborators,
@@ -538,6 +539,28 @@ export async function saveConnection(onboardingId: string, account: ConnectionAc
     };
     await saveEntity('tool_connections', record as unknown as Record<string, unknown>);
     return { ok: true as const, value: record };
+  });
+  return result ?? refuse(409, 'BUSY', 'A setup step is running right now. Try again in a moment.');
+}
+
+/** What the client (or Tyrone) must remove on the vendor's side after a disconnect. */
+export const DISCONNECT_INSTRUCTIONS: Record<ConnectableToolId, string> = {
+  github: 'Ask the client to uninstall ByteFlow Setup: their GitHub organization → Settings → GitHub Apps → ByteFlow Setup → Configure → Uninstall. The repository, invitations and commits stay as they are.',
+  contentful: 'Ask the client’s admin to uninstall ByteFlow Setup: their Contentful space → Apps → Installed apps → ByteFlow Setup → Uninstall. The content types stay as they are.',
+};
+
+/**
+ * Disconnect (ONBOARD-14): remove this app's connection record — nothing in the client's
+ * account is touched and run history is kept. Under the step lock, so it can't race a step.
+ */
+export async function disconnect(onboardingId: string, toolId: ConnectableToolId, actor: Actor): Promise<Outcome<{ instructions: string }>> {
+  const result = await withLock(onboardingId, 'disconnect', actor.email, async () => {
+    const l = await load(onboardingId);
+    if (!l.onboarding) return refuse(404, 'NOT_FOUND', 'No onboarding with that id.');
+    const existing = l.connections.find((c) => c.toolId === toolId);
+    if (!existing) return refuse(404, 'NOT_CONNECTED', 'That tool isn’t connected.');
+    await removeEntity('tool_connections', existing.id);
+    return { ok: true as const, value: { instructions: DISCONNECT_INSTRUCTIONS[toolId] } };
   });
   return result ?? refuse(409, 'BUSY', 'A setup step is running right now. Try again in a moment.');
 }

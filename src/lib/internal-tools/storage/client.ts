@@ -102,9 +102,14 @@ export function postProvisioning<T>(body: {
   return request<T>('/api/onboarding/provision', { method: 'POST', body: JSON.stringify(body) });
 }
 
+/** Which automatic-setup settings this server has (yes/no and counts only). */
+export function fetchReadiness<T>(): Promise<T> {
+  return request<T>('/api/onboarding/readiness', { cache: 'no-store' });
+}
+
 /** Check or save a GitHub or Contentful connection (POST /api/onboarding/connections). */
 export function postConnection<T>(body: {
-  action: 'check' | 'save';
+  action: 'check' | 'save' | 'disconnect';
   onboardingId: string;
   toolId: 'github' | 'contentful';
   org?: string;

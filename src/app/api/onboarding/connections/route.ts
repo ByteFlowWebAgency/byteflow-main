@@ -22,7 +22,7 @@ import { accountAllowed, isProvisioner, provisioningEnabled } from '@/lib/onboar
 import { createOutbound, redact } from '@/lib/onboarding/provision/http';
 import { githubConfigured } from '@/lib/onboarding/provision/github/auth';
 import { lookupInstallation } from '@/lib/onboarding/provision/github/connect';
-import { saveConnection } from '@/lib/onboarding/provision/executor';
+import { disconnect, saveConnection } from '@/lib/onboarding/provision/executor';
 import { contentfulAppId, contentfulConfigured } from '@/lib/onboarding/provision/contentful/auth';
 import { checkSpace } from '@/lib/onboarding/provision/contentful/provisioner';
 import { PermanentError, RetryableError, RevokedError } from '@/lib/onboarding/provision/types';
@@ -104,7 +104,19 @@ export async function POST(request: NextRequest) {
   const environmentId = typeof body.environmentId === 'string' && body.environmentId.trim() ? body.environmentId.trim() : 'master';
   if (typeof onboardingId !== 'string' || !UUID_RE.test(onboardingId)) return fail(400, 'VALIDATION', 'onboardingId must be a uuid.');
   if (toolId !== 'github' && toolId !== 'contentful') return fail(400, 'VALIDATION', 'Only GitHub and Contentful can be connected.');
-  if (action !== 'check' && action !== 'save') return fail(400, 'VALIDATION', 'action must be check or save.');
+  if (action === 'disconnect') {
+    // Removes only this app's record (no vendor call), so it isn't behind the kill switch;
+    // any signed-in internal user may do it, like other non-outbound setup actions.
+    try {
+      const out = await disconnect(onboardingId, toolId, { email: user.email ?? user.id });
+      if (!out.ok) return fail(out.status, out.code, out.message);
+      return NextResponse.json({ data: out.value }, { headers: { 'cache-control': 'no-store' } });
+    } catch (error) {
+      const message = error instanceof UpstreamError ? `Database request failed: ${error.message}` : 'Request failed.';
+      return fail(502, 'UPSTREAM', message);
+    }
+  }
+  if (action !== 'check' && action !== 'save') return fail(400, 'VALIDATION', 'action must be check, save or disconnect.');
   if (toolId === 'github' && (typeof org !== 'string' || !ORG_RE.test(org))) {
     return fail(400, 'VALIDATION', 'Enter the organization name as it appears after github.com/.');
   }

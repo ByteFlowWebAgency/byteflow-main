@@ -15,6 +15,7 @@ Phase log for the onboarding app specced in `ONBOARD-*.md`. Kept separate from `
 | 11 | `ONBOARD-11-EXECUTOR.md` | ✅ Complete (fake provisioners; no outbound calls) |
 | 12 | `ONBOARD-12-GITHUB.md` | ✅ Built and contract-tested against a **local mock** of GitHub. **Sandbox run not done:** it needs Tyrone to register the app and go ahead |
 | 13 | `ONBOARD-13-CONTENTFUL.md` | ✅ Built and contract-tested against a **local mock** of Contentful. **Sandbox run not done:** it needs Tyrone to register the app and go ahead |
+| 14 | `ONBOARD-14-PILOT.md` | ✅ Runbook, disconnect and readiness built and tested. **Pilot not run:** it needs Tyrone's go-ahead |
 
 Stage 2 (phases 8–14) was specced on 2026-11-28 and **confirmed by Tyrone the same day**, with his answers recorded in `ONBOARD-08` §Tyrone's answers. The specs live next to the others, outside the repo.
 
@@ -1399,3 +1400,82 @@ Spec gate items:
    - `environmentId` is validated, and the id pattern refuses `.` and `..`;
    - the "adopted" log text no longer claims stored-id proof;
    - the `howTo` adds "publish after import", and the environment wording isn't hard-coded to master.
+
+---
+
+## Phase 14: Runbook, disconnect, readiness (pilot NOT run)
+
+### What was built
+
+- **`RUNBOOK-ONBOARDING-SETUP.md`** at the repo root covers:
+  - **One-time setup**, as a tick-box list: sandbox accounts, registering both apps under accounts Tyrone chooses, the droplet `.env` table with the base64 key commands, `docker compose up -d`, the Server setup check, the live migration commands, and deploying via a merge into `main`.
+  - **Per client:** the client's tasks, connecting, and the Start setup form.
+  - **When a step doesn't finish:** each state, what it means, and what to do.
+  - **Undoing a setup by hand:** what each step creates and where a person removes it.
+  - **The sandbox run** script.
+  - **Key rotation.**
+- **Disconnect** (`POST /api/onboarding/connections { action: 'disconnect' }`, executor `disconnect()`):
+  - it removes ByteFlow's connection record under the step lock; nothing in the client's account changes, and run history is kept;
+  - it returns exactly what the client must uninstall;
+  - the **Disconnect** button on each connect card confirms first.
+  
+  There's no "app deletes its own installation" action: the app has no `DELETE` anywhere (S2.5).
+- **Revocation** was already built in phases 12–13: an uninstalled app → `revoked` on next use → "reconnect", and nothing retries in a loop.
+- **Readiness** (`GET /api/onboarding/readiness`, self-gated) returns yes/no and counts only:
+  - kill switch, allow-list set, "you are on it";
+  - GitHub id, slug and key usable, and the number of developer accounts;
+  - Contentful id and key usable;
+  - client accounts allowed, or the number of sandbox accounts.
+  
+  The Setup panel shows it as **Server setup check**.
+
+### Gate evidence
+
+- **`phase14-e2e.ts`** (real routes and UI, mock vendors on loopback): **all passed, three runs in a row**.
+  - **Disconnect:**
+    - returns 200 with the uninstall instructions;
+    - a database query proves the record is gone, while the run history is intact (step 1 still succeeded);
+    - the next GitHub step is refused **409 NOT_CONNECTED**, "Waiting: the client installs…";
+    - the other tool's connection is untouched, and a second disconnect gets 404.
+  - **Readiness:** everything reads present, and the JSON contains **none** of these values, searched for directly: app id, slug, Contentful app id, developer username, sandbox org, sandbox space, both ends of the base64 key, the user's email. No session → 401.
+  - **UI:** Disconnect asks first and then shows the uninstall steps. The Server setup check lists items with no values.
+- **A bug the tests found and fixed:** the "Disconnected" message lived in the button, which unmounts once the connection is gone. The connect card now keeps it.
+- **Regression after phase 14:**
+  - phase 12 e2e and 13 e2e;
+  - phase 11 API and browser;
+  - phases 3, 5 API, 6 browser, 7 guards, 7 browser and 10 browser;
+  - all engines.
+  
+  All pass. The phase 6 fixture gave both contacts the same `createdAt`, so their order was arbitrary on a tie. That's a pre-existing test fragility, now fixed in the fixture; the document code is unchanged since stage 1.
+- **Lint, typecheck and `next build`:** pass, with `/api/onboarding/readiness` listed.
+
+### Not done, and why
+
+The **runbook walk-through by someone reading only the runbook** and the **pilot** both need real accounts and Tyrone's explicit go-ahead. Each item below needs him:
+
+1. Register the GitHub App and the Contentful app (runbook A2–A3).
+2. Put the settings on the droplet (A4).
+3. Apply the stage 2 migration to the live database (A5.1).
+4. Deploy the branch: merge into `main` and deploy (A5.2).
+5. Say "go" for the sandbox run (E), then for one real client.
+
+---
+
+## Stage 2: hand-off for Tyrone (2026-11-28)
+
+| Phase | Commit | State |
+| --- | --- | --- |
+| 9 Recon | `4f63566` | Done |
+| 10 Registry and data | `dbdc555` | Done (migration on the local stack only) |
+| 11 Executor | `568cdeb` | Done (fakes) |
+| 12 GitHub | `1b8cba3` | Done against a mock; **sandbox run waits for you** |
+| 13 Contentful | `29b5a64` | Done against a mock; **sandbox run waits for you** |
+| 14 Runbook, disconnect, readiness | this commit | Done; **pilot waits for you** |
+
+**What it does today, with nothing configured.** The Plan tab shows every step with **How to do this** and **Mark done by hand**, and the Workflow's checklist has instructions on every item. Automatic setup stays off until the settings in the runbook are on the droplet: kill switch, allow-list and app keys. With them, it sets up GitHub (repository, invitations, briefing files) and the Contentful content model in the client's own accounts.
+
+**Nothing has touched a live system:**
+- no push and no deploy;
+- no live database change;
+- no call to GitHub or Contentful;
+- all testing on the local stack, with vendor mocks on loopback.

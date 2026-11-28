@@ -7,6 +7,7 @@
 
 import { useState } from 'react';
 import { postConnection } from '@/lib/internal-tools/storage/client';
+import DisconnectButton from './DisconnectButton';
 import { errorMessage } from './stores';
 import styles from './onboarding.module.css';
 
@@ -36,6 +37,7 @@ export default function ContentfulConnect({
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [disconnected, setDisconnected] = useState<string | null>(null);
 
   async function run(action: 'check' | 'save') {
     setBusy(true);
@@ -97,6 +99,18 @@ export default function ContentfulConnect({
         </div>
       )}
       {error && <p className={`${styles.notice} ${styles.noticeWarning}`} role="alert">{error}</p>}
+      {disconnected && <p className={styles.notice} role="status">Disconnected. {disconnected}</p>}
+      {connected && (
+        <DisconnectButton
+          onboardingId={onboardingId}
+          toolId="contentful"
+          disabled={disabled}
+          onDone={async (instructions) => {
+            setDisconnected(instructions);
+            await onSaved();
+          }}
+        />
+      )}
     </div>
   );
 }

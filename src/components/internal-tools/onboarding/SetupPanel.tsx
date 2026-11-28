@@ -20,6 +20,7 @@ import { cliImportFile, fieldListText, MODEL_IS_PLACEHOLDER, MODEL_VERSION, STAR
 import ContentfulConnect from './ContentfulConnect';
 import GithubConnect from './GithubConnect';
 import HowToDetails from './HowToDetails';
+import ReadinessCheck from './ReadinessCheck';
 import { errorMessage } from './stores';
 import styles from './onboarding.module.css';
 
@@ -216,7 +217,7 @@ export default function SetupPanel({
         </p>
       ) : (
         <>
-          {automatic && githubPending && (run.status === 'ready' || run.status === 'active') && (
+          {automatic && (githubPending || data.accounts.github) && (run.status === 'ready' || run.status === 'active') && (
             <GithubConnect
               onboardingId={onboardingId}
               installUrl={data.options.githubInstallUrl}
@@ -225,7 +226,7 @@ export default function SetupPanel({
               onSaved={refresh}
             />
           )}
-          {automatic && contentfulPending && (run.status === 'ready' || run.status === 'active') && (
+          {automatic && (contentfulPending || data.accounts.contentful) && (run.status === 'ready' || run.status === 'active') && (
             <ContentfulConnect
               onboardingId={onboardingId}
               installUrl={data.options.contentfulInstallUrl}
@@ -403,6 +404,7 @@ export default function SetupPanel({
               ))}
             </ol>
           </details>
+          <ReadinessCheck />
           {data.history.length > 0 && (
             <p className={styles.toolNote}>
               Earlier runs: {data.history.map((h) => `${RUN_STATUS_LABELS[h.status].toLowerCase()} (${h.succeeded} done)`).join(', ')}.
