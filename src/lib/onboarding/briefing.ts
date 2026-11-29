@@ -23,8 +23,9 @@ export function renderBriefing(
   onboarding: Pick<Onboarding, 'id' | 'services' | 'tools' | 'startDate' | 'deliveryWeeks'>,
   rawClientName: string,
 ): BriefingFile[] {
-  // One line, and safe inside a Markdown table cell.
-  const clientName = rawClientName.replace(/\s+/g, ' ').trim().replace(/\|/g, '\\|') || '[client name]';
+  // One line, and safe inside a Markdown table cell: escape backslashes first, then pipes.
+  const clientName =
+    rawClientName.replace(/\s+/g, ' ').trim().replace(/\\/g, '\\\\').replace(/\|/g, '\\|') || '[client name]';
   const services = onboarding.services.map((s) => SERVICE_LABELS[s] ?? s).join(', ') || '[services]';
   const tools = onboarding.tools.map((t) => getTool(t.toolId)?.name ?? t.toolId).join(', ') || '[tools]';
   const start = onboarding.startDate ?? '[start date]';
