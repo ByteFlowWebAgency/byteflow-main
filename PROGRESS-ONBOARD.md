@@ -1522,3 +1522,21 @@ Tyrone said: "make sure everything works and go ahead and complete the end to en
 1. **Push `main`** (and the feature branch, for history).
 2. **Apply `20261128200000_onboarding_stage2.sql` to the live project**, the same way as stage 1: `db push --dry-run`, then `db push --db-url` from `SUPABASE_DB_URL`, then read-only checks.
 3. **Deploy on the droplet**, using Tyrone's usual procedure, which isn't recorded in the repo. **Leave all `ONBOARDING_*` settings out at first**, so automatic setup stays off.
+
+### Pushed and migrated (2026-11-28, Tyrone's go-ahead: "Push + live migration")
+
+- **Pushed** `main` (`ca8e167` → `8a3a08c`) and `feat/onboarding-app`. **CI on `main` passed**: lint, typecheck and build.
+- **CodeQL** raised one alert in the new code: `js/incomplete-sanitization` in `briefing.ts`, where backslashes in the client name weren't escaped before pipes. It was fixed in `f92731d`, and CI and CodeQL passed again. No open alert remains in the onboarding code; the 21 open alerts elsewhere in the repository predate this work.
+- **Live migration** `20261128200000_onboarding_stage2.sql` on project `lspriwychwhdankeyanb`, the same method as stage 1:
+  - **before**, read-only: the migration list showed every earlier migration recorded and only stage 2 pending; the dry run would push exactly that file; the three tables did not exist;
+  - **applied** with `db push --yes`. The CLI requires explicit consent in agent mode, and the first attempt without it changed nothing;
+  - **after**, in a read-only Postgres session:
+    - RLS is **on** for all three tables, with **0 policies**;
+    - grants only to `postgres` and `service_role`;
+    - all foreign keys `ON DELETE CASCADE`;
+    - the unique keys `tool_connections_onboarding_tool_key` and `provisioning_runs_onboarding_approval_key` are present;
+    - 0 rows;
+    - the migration history records it.
+  - **Live data API:** the anon key gets **401 / 42501** on each table, and the service-role key gets 200 `[]`.
+  - No data was written.
+- **Not done:** the droplet deploy is Tyrone's; see the runbook.
