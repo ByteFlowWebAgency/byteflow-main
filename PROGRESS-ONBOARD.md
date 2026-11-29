@@ -1479,3 +1479,46 @@ The **runbook walk-through by someone reading only the runbook** and the **pilot
 - no live database change;
 - no call to GitHub or Contentful;
 - all testing on the local stack, with vendor mocks on loopback.
+
+---
+
+## Release merge into `main` (2026-11-28)
+
+Tyrone said: "make sure everything works and go ahead and complete the end to end merging". The merge was done locally on `release/onboarding-stage2` (`ba4c0d1`), and local `main` was then fast-forwarded to it. **Nothing was pushed, deployed or applied to the live database.**
+
+### What the merge brings into `main`
+
+- **The onboarding work:** stage 1 and stage 2 (15 commits).
+- **Four commits from `dev`, which the onboarding branch was based on:**
+  - the **site-audit** tool: a `/internal` page and API, plus a separate Python service in `wp-audit-service/`;
+  - a Render blueprint (`render.yaml`, branch `dev`).
+  
+  On the droplet, the site-audit page reports "not configured" (501) until `AUDIT_SERVICE_URL` points at a running audit service. Running that service on the droplet (about 2 GB RAM) is Tyrone's decision.
+
+### Conflicts and how they were resolved
+
+| File | Resolution |
+| --- | --- |
+| `Dockerfile`, `docker-compose.yml`, `Caddyfile` | **`main`'s versions, unchanged**: the live droplet stack (app + Caddy) |
+| dev's `docker-compose.yml` (app + Python audit service) | Kept as **`docker-compose.local.yml`**, for local use only. `npm run docker:up` / `docker:down` point at it. |
+| `.dockerignore` | dev's stricter version: keeps `.env*`, docs and the Python service out of the web image. Nothing the build reads is excluded. |
+| `.gitignore`, `package.json` | Both sides combined. There are no dependency changes against `main`, and the lockfile is consistent (`npm install --package-lock-only` changes nothing). |
+
+### Verification of the merged tree
+
+- **`tsc`:** clean. **`next lint`**, the whole project: no warnings or errors. A clean **`next build`** succeeds; its only warning is the existing Supabase-in-Edge-middleware note.
+- **Docker image built exactly as the droplet does** (`docker compose -f docker-compose.yml build app`, with `main`'s Dockerfile): it **builds** (313 MB).
+- **That production image, run against the local Supabase stack** (Supabase env overridden to the local stack; the live database was not used):
+  - `/` and `/internal/login` return 200;
+  - `/api/onboarding/readiness` and `/api/onboarding/provision` return 401 without a session;
+  - phase 3 API gate: **68 / 68**;
+  - phase 5 API: **all passed**;
+  - phase 4 browser (functional; screenshots skipped, see phase 10), phase 5 browser and phase 6 browser: **all passed**;
+  - smoke test: the onboarding list renders, readiness shows automatic setup **off** with no values, and the Setup view says "off" so the plan works as a checklist. Running a step is refused, and nothing is called.
+- **The dev-server suites (phases 7–14)** were last run on the feature branch. The merged tree differs from it only in the infrastructure files above and `main`'s own `migrations/` and `scripts/migrate-dev.sh`, with no application code.
+
+### Still to do (each needs Tyrone's explicit go-ahead)
+
+1. **Push `main`** (and the feature branch, for history).
+2. **Apply `20261128200000_onboarding_stage2.sql` to the live project**, the same way as stage 1: `db push --dry-run`, then `db push --db-url` from `SUPABASE_DB_URL`, then read-only checks.
+3. **Deploy on the droplet**, using Tyrone's usual procedure, which isn't recorded in the repo. **Leave all `ONBOARDING_*` settings out at first**, so automatic setup stays off.
