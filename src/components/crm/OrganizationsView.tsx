@@ -7,6 +7,7 @@
 import { useMemo, useState } from 'react';
 import styles from './CrmApp.module.css';
 import { useCrm } from './CrmContext';
+import OrganizationDocuments from './OrganizationDocuments';
 import ConfirmDialog from '@/components/internal-tools/ConfirmDialog';
 import { STAGE_LABELS } from '@/lib/crm/labels';
 import { describeCounts, organizationReferences } from '@/lib/crm/references';
@@ -418,6 +419,8 @@ export function OrganizationDetail({
               )}
             </div>
           </section>
+
+          <OrganizationDocuments organizationId={organization.id} />
         </div>
       </div>
 

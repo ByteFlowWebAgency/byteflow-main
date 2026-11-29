@@ -61,6 +61,12 @@ export default function InternalHubPage() {
                   monogram="Bu"
                   href="/internal/budgets"
                 />
+                <HubTile
+                  title="Onboarding"
+                  description="Set up a client: services, project tools and the workflow plan."
+                  monogram="On"
+                  href="/internal/onboarding"
+                />
               </div>
             </section>
 
@@ -82,6 +88,12 @@ export default function InternalHubPage() {
                   description="25 branded slide templates; download a real, editable .pptx."
                   monogram="Pr"
                   href="/internal/slides"
+                />
+                <HubTile
+                  title="Site Audit"
+                  description="Crawl a site for SEO, security and WCAG issues; export a report."
+                  monogram="Sa"
+                  href="/internal/site-audit"
                 />
               </div>
             </section>

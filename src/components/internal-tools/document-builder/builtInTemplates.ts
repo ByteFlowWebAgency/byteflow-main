@@ -82,6 +82,7 @@ const SALES = 'Sales & Pitch';
 const SCOPING = 'Scoping & Delivery';
 const DIAG = 'Diagnostic & Reporting';
 const EXTRAS = 'Client-Facing Extras';
+const ONBOARDING = 'Client Onboarding';
 
 const CONTACT = '<p>[Your name] · [email] · [phone] — <strong>ByteFlow Solutions</strong>, Akron, Ohio.</p>';
 
@@ -510,6 +511,338 @@ export const BUILT_IN_TEMPLATES: readonly DocTemplate[] = [
         callout('<p>[Why renewing is the obvious next step.]</p>'),
       ),
       closing(rich('<p>[How to renew / next steps.]</p>'), rich(CONTACT)),
+    ]),
+  ),
+  // ---- Client Onboarding ----
+  // Purpose-built for the client onboarding workflow (src/lib/onboarding/templates/website.ts
+  // maps each document item to one of these). Field labels are chosen so the onboarding can
+  // pre-fill them unambiguously from the CRM client and the onboarding record (Client, Project
+  // start, Target launch, Delivery window, Services, the client's "Your team" table,
+  // milestone dates) — everything else stays a [bracketed] placeholder.
+  tpl(
+    'tpl-onb-discovery',
+    'Discovery Questionnaire',
+    'What we need to know about the client before designing anything: organization, goals, content, technical details.',
+    ONBOARDING,
+    buildDoc('Discovery Questionnaire', 'classic', [
+      cover('Discovery Questionnaire', 'WEBSITE PROJECT', '[Client name]'),
+      content(
+        heading(1, 'Before we start'),
+        rich(
+          '<p>These questions help us understand your organization, your audience and what success looks like before we design anything. Answer what you can — anything you’re unsure about, we’ll work through together at the kickoff meeting.</p>',
+        ),
+        kv([
+          ['Client', '[Client name]'],
+          ['Current website', '[website]'],
+          ['Project start', '[Start date]'],
+          ['Target launch', '[Launch date]'],
+        ]),
+        heading(2, 'Your team'),
+        rich('<p>Who should we work with day to day, and who approves decisions?</p>'),
+        table(
+          ['Name', 'Role', 'Email'],
+          [
+            ['[Name]', '[Role]', '[email]'],
+            ['[Name]', '[Role]', '[email]'],
+          ],
+        ),
+      ),
+      content(
+        banner('SECTION 1', 'About your organization'),
+        table(
+          ['Question', 'Your answer'],
+          [
+            ['What does your organization do, in one or two sentences?', '[Answer]'],
+            ['Who are your most important audiences?', '[Answer]'],
+            ['What sets you apart from similar organizations?', '[Answer]'],
+            ['What are the top three things a visitor should be able to do on your site?', '[Answer]'],
+          ],
+        ),
+        banner('SECTION 2', 'Goals and success'),
+        table(
+          ['Question', 'Your answer'],
+          [
+            ['Why are you building a new website now?', '[Answer]'],
+            ['What would make this project a success six months after launch?', '[Answer]'],
+            ['Which results matter most — calls, bookings, donations, sign-ups, sales?', '[Answer]'],
+            ['Is there a deadline or event the launch needs to meet?', '[Answer]'],
+          ],
+        ),
+      ),
+      content(
+        banner('SECTION 3', 'Content and brand'),
+        table(
+          ['Question', 'Your answer'],
+          [
+            ['Do you have a logo, brand colors and fonts? Please share the files.', '[Answer]'],
+            ['Who will write and approve the page content?', '[Answer]'],
+            ['Do you have photos or video we can use, or will we need to source them?', '[Answer]'],
+            ['Which pages must the new site have?', '[Answer]'],
+            ['Which websites do you like, and what do you like about them?', '[Answer]'],
+          ],
+        ),
+        banner('SECTION 4', 'Technical details'),
+        table(
+          ['Question', 'Your answer'],
+          [
+            ['Do you own your domain name? Who is it registered with?', '[Answer]'],
+            ['Where is your current website hosted, and who manages it?', '[Answer]'],
+            ['Which tools does the site need to connect to (forms, payments, booking, email, CRM)?', '[Answer]'],
+            ['Who on your team will update the site after launch?', '[Answer]'],
+          ],
+        ),
+        callout(
+          '<p><strong>Next step:</strong> send your answers back before the kickoff meeting — we’ll review them together and turn them into the requirements document.</p>',
+        ),
+      ),
+      closing(rich('<p>Thank you — questions are welcome at any point.</p>'), rich(CONTACT)),
+    ]),
+  ),
+  tpl(
+    'tpl-onb-requirements',
+    'Website Requirements',
+    'Goals, audiences, sitemap, functional requirements, quality standards and what is out of scope — signed off before design.',
+    ONBOARDING,
+    buildDoc('Website Requirements', 'classic', [
+      cover('Website Requirements', 'REQUIREMENTS', '[Client name]'),
+      section('01', 'Project overview'),
+      content(
+        kv([
+          ['Client', '[Client name]'],
+          ['Services', '[Services]'],
+          ['Project start', '[Start date]'],
+          ['Target launch', '[Launch date]'],
+        ]),
+        heading(2, 'Summary'),
+        rich('<p>[In two or three sentences: what we are building, for whom, and why now.]</p>'),
+        heading(2, 'Goals'),
+        table(
+          ['Goal', 'How we will measure it'],
+          [
+            ['[Goal]', '[Metric and target]'],
+            ['[Goal]', '[Metric and target]'],
+          ],
+        ),
+        heading(2, 'Audiences'),
+        table(
+          ['Audience', 'What they need from the site'],
+          [
+            ['[Audience]', '[Needs]'],
+            ['[Audience]', '[Needs]'],
+          ],
+        ),
+      ),
+      section('02', 'Scope'),
+      content(
+        heading(2, 'Sitemap'),
+        table(
+          ['Page', 'Purpose', 'Priority'],
+          [
+            ['Home', '[Purpose]', 'Must'],
+            ['About', '[Purpose]', 'Must'],
+            ['Services', '[Purpose]', 'Must'],
+            ['Contact', '[Purpose]', 'Must'],
+            ['[Page]', '[Purpose]', '[Should / Could]'],
+          ],
+        ),
+        heading(2, 'Functional requirements'),
+        table(
+          ['ID', 'Requirement', 'Priority'],
+          [
+            ['FR-1', 'Visitors can send an enquiry through a contact form that reaches [email].', 'Must'],
+            ['FR-2', 'Your team can edit page content without a developer.', 'Must'],
+            ['FR-3', '[Requirement]', '[Must / Should / Could]'],
+          ],
+        ),
+        heading(2, 'Content and integrations'),
+        kv([
+          ['Content management', '[e.g. Contentful]'],
+          ['Forms', '[Where submissions go]'],
+          ['Analytics', '[e.g. Google Analytics]'],
+          ['Other integrations', '[Booking, payments, email, CRM]'],
+        ]),
+      ),
+      content(
+        heading(2, 'Quality standards'),
+        table(
+          ['Area', 'Standard'],
+          [
+            ['Performance', '[e.g. Lighthouse performance score of 90 or higher on mobile]'],
+            ['Accessibility', '[e.g. WCAG 2.2 AA]'],
+            ['SEO', 'Page titles, meta descriptions, a sitemap and redirects in place at launch'],
+            ['Browsers and devices', '[Current Chrome, Safari, Edge and Firefox; phones, tablets and desktops]'],
+            ['Security', 'HTTPS everywhere; [other requirements]'],
+          ],
+        ),
+        callout('<p><strong>Out of scope:</strong> [list what is explicitly not included, so expectations stay clear].</p>'),
+      ),
+      closing(
+        heading(2, 'Sign-off'),
+        kv([
+          ['Approved by', '[Name, role]'],
+          ['Date', '[Date]'],
+        ]),
+        rich(CONTACT),
+      ),
+    ]),
+  ),
+  tpl(
+    'tpl-onb-project-plan',
+    'Project Plan',
+    'Phases and milestones, who does what, how we work together and the main risks.',
+    ONBOARDING,
+    buildDoc('Project Plan', 'classic', [
+      cover('Project Plan', 'WEBSITE BUILD', '[Client name]'),
+      content(
+        kv([
+          ['Client', '[Client name]'],
+          ['Services', '[Services]'],
+          ['Project start', '[Start date]'],
+          ['Target launch', '[Launch date]'],
+          ['Delivery window', '[Weeks]'],
+        ]),
+        heading(2, 'Approach'),
+        rich(
+          '<p>[How we will run this project: short phases, a working preview early, and regular check-ins so there are no surprises at launch.]</p>',
+        ),
+        heading(2, 'Phases and milestones'),
+        table(
+          ['Phase', 'Timing', 'Deliverable', 'What we need from you'],
+          [
+            ['Discovery and requirements', '[Week 1]', 'Signed-off requirements document', 'Questionnaire answers; kickoff meeting'],
+            ['Planning', '[Weeks 1–2]', 'Sitemap and content plan', 'Content owners named'],
+            ['Design', '[Weeks 2–4]', 'Approved page designs', 'Brand assets; design feedback within [2] business days'],
+            ['Build', '[Weeks 4–7]', 'Working site on a preview link', 'Page content and images'],
+            ['Content, QA and training', '[Week 7]', 'Content loaded and tested; editor training', 'Final content approval'],
+            ['Launch', '[Week 8]', 'Site live on your domain', 'Domain and DNS access'],
+          ],
+        ),
+      ),
+      content(
+        heading(2, 'Team and responsibilities'),
+        table(
+          ['Role', 'Name', 'Responsibilities'],
+          [
+            ['Project lead (ByteFlow)', '[Name]', 'Plan, communication, delivery'],
+            ['Developer (ByteFlow)', '[Name]', 'Build, integrations, QA'],
+            ['Decision-maker (your team)', '[Name]', 'Approves scope, designs and launch'],
+            ['Content owner (your team)', '[Name]', 'Provides and approves content'],
+          ],
+        ),
+        heading(2, 'How we will work together'),
+        kv([
+          ['Check-ins', '[Weekly, 30 minutes]'],
+          ['Updates and questions', '[Email / shared channel]'],
+          ['Feedback turnaround', '[2 business days]'],
+          ['Change requests', 'Logged, estimated and approved before work starts'],
+        ]),
+        heading(2, 'Risks'),
+        table(
+          ['Risk', 'How we reduce it'],
+          [
+            ['Content arrives late', 'A content plan with a date for each page, agreed in week 2'],
+            ['Scope grows mid-project', 'Changes go through the change-request process'],
+            ['[Risk]', '[Mitigation]'],
+          ],
+        ),
+      ),
+      closing(rich('<p>[Next steps.]</p>'), rich(CONTACT)),
+    ]),
+  ),
+  tpl(
+    'tpl-onb-meetings',
+    'Meeting Schedule & Agenda',
+    'The project’s meeting cadence, the kickoff agenda and a repeatable check-in agenda.',
+    ONBOARDING,
+    buildDoc('Meeting Schedule & Agenda', 'classic', [
+      content(
+        heading(1, 'Meeting schedule and agenda'),
+        kv([
+          ['Client', '[Client name]'],
+          ['Project start', '[Start date]'],
+          ['Check-in cadence', '[Every week]'],
+          ['Target launch', '[Launch date]'],
+        ]),
+        heading(2, 'Schedule'),
+        table(
+          ['Meeting', 'When', 'Who', 'Purpose'],
+          [
+            ['Kickoff', '[Date]', 'Both teams', 'Goals, questionnaire review, timeline'],
+            ['Check-ins', '[Day and time]', 'Project lead and your main contact', 'Progress, decisions, blockers'],
+            ['Design review', '[Date]', 'Decision-maker and designer', 'Approve page designs'],
+            ['Pre-launch review', '[Date]', 'Both teams', 'Walk through the finished site; launch checklist'],
+            ['Launch', '[Date]', 'Both teams', 'Go live and hand over'],
+          ],
+        ),
+      ),
+      content(
+        banner('AGENDA', 'Kickoff meeting'),
+        table(
+          ['Time', 'Topic'],
+          [
+            ['5 min', 'Introductions and roles'],
+            ['15 min', 'Goals and what success looks like'],
+            ['15 min', 'Questionnaire review: open questions'],
+            ['10 min', 'Timeline, milestones and what we need from you'],
+            ['5 min', 'Next steps and owners'],
+          ],
+        ),
+        banner('AGENDA', 'Weekly check-in'),
+        rich(
+          '<ul><li>What was completed since the last check-in</li><li>Decisions needed from your team</li><li>Blockers and risks</li><li>The plan until the next check-in</li></ul>',
+        ),
+        callout('<p><strong>Notes and action items</strong> from each meeting are recorded in [location] and shared the same day.</p>'),
+      ),
+    ]),
+  ),
+  tpl(
+    'tpl-onb-delivery',
+    'Delivery Timeline',
+    'Client-facing timeline from kickoff to launch, with milestone dates and what we need from the client.',
+    ONBOARDING,
+    buildDoc('Delivery Timeline', 'classic', [
+      cover('Delivery Timeline', 'WEBSITE PROJECT', '[Client name]'),
+      content(
+        rich(
+          '<p>Here is how the project runs from kickoff to launch, and what we need from you along the way. Dates are targets — we confirm each one at the check-ins.</p>',
+        ),
+        kv([
+          ['Client', '[Client name]'],
+          ['Project start', '[Start date]'],
+          ['Target launch', '[Launch date]'],
+          ['Delivery window', '[Weeks]'],
+        ]),
+        heading(2, 'Milestones'),
+        table(
+          ['Milestone', 'Target date', 'Owner'],
+          [
+            ['Kickoff meeting', '[Date]', 'Both teams'],
+            ['Requirements signed off', '[Date]', 'Your team'],
+            ['Project plan approved', '[Date]', 'Your team'],
+            ['Designs approved', '[Date]', 'Your team'],
+            ['Site built on a preview link', '[Date]', 'ByteFlow'],
+            ['Pre-launch review', '[Date]', 'Both teams'],
+            ['Launch', '[Date]', 'Both teams'],
+          ],
+        ),
+      ),
+      content(
+        heading(2, 'What we need from you'),
+        table(
+          ['Item', 'Needed by', 'Notes'],
+          [
+            ['Logo, brand colors and fonts', '[Date]', '[Notes]'],
+            ['Page content (text)', '[Date]', '[Notes]'],
+            ['Photos and video', '[Date]', '[Notes]'],
+            ['Domain and DNS access', '[Date]', '[Notes]'],
+            ['Access to existing tools (forms, analytics, email)', '[Date]', '[Notes]'],
+          ],
+        ),
+        callout(
+          '<p><strong>Keeping to the date:</strong> launch depends on content and approvals arriving on time. If something slips, we flag it straight away and agree a new date together.</p>',
+        ),
+      ),
+      closing(rich('<p>We’re glad to be working with you.</p>'), rich(CONTACT)),
     ]),
   ),
 ];

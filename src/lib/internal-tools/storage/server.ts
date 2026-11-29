@@ -7,7 +7,8 @@
 // any accidental client import fail loudly at load time.
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
-import type { EntityName } from './types';
+import { SERVER_ONLY_ENTITIES, type EntityName } from './types';
+import { validateEntity } from './validate';
 
 if (typeof window !== 'undefined') {
   throw new Error('storage/server.ts must never be imported from client code');
@@ -48,6 +49,20 @@ function getClient(): SupabaseClient {
 
 /** Thrown for failed Supabase queries; the route layer maps it to a 502 envelope. */
 export class UpstreamError extends Error {}
+
+/** Thrown when a server-only record fails validation at write time (nothing is written). */
+export class InvalidRecordError extends Error {}
+
+/**
+ * Server-only stage 2 records (SERVER_ONLY_ENTITIES) are validated HERE, on every write,
+ * not only by callers: their validators are what keep credentials out of the database
+ * (unknown keys and token-shaped values are refused), so no bespoke writer can skip them.
+ */
+function assertWritable(entity: EntityName, payload: Row): void {
+  if (!(SERVER_ONLY_ENTITIES as readonly string[]).includes(entity)) return;
+  const problem = validateEntity(entity, payload);
+  if (problem) throw new InvalidRecordError(`${entity}: ${problem}`);
+}
 
 type Row = Record<string, unknown>;
 
@@ -102,6 +117,36 @@ const extractColumns: Record<EntityName, (e: Row) => Row> = {
     kind: e.kind,
     period: stringOrNull(e.period),
   }),
+  // Client onboarding (supabase/migrations/*_onboarding.sql). organization_id is unique
+  // (one onboarding per client); (onboarding_id, template_key) is unique so regenerating
+  // workflow items can never duplicate them. A linked documentId stays JSON-only.
+  onboardings: (e) => ({
+    organization_id: uuidOrNull(e.organizationId),
+    status: e.status,
+  }),
+  workflow_items: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    template_key: e.templateKey,
+    status: e.status,
+    due_date: stringOrNull(e.dueDate),
+  }),
+  setup_plans: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    status: e.status,
+  }),
+  // Stage 2 (supabase/migrations/*_onboarding_stage2.sql). Server-only: never served by the
+  // generic routes (SERVER_ONLY_ENTITIES). (onboarding_id, tool_id) and
+  // (onboarding_id, approved_at) are unique.
+  tool_connections: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    tool_id: e.toolId,
+    status: e.status,
+  }),
+  provisioning_runs: (e) => ({
+    onboarding_id: uuidOrNull(e.onboardingId),
+    status: e.status,
+    approved_at: e.approvedAt,
+  }),
 };
 
 function toRow(entity: EntityName, payload: Row): Row {
@@ -127,6 +172,21 @@ export async function listEntities(entity: EntityName): Promise<Row[]> {
   return (data ?? []).map((row) => row.data as Row);
 }
 
+/** List rows whose extracted `column` equals `value` (see LIST_FILTERS in types.ts). */
+export async function listEntitiesBy(
+  entity: EntityName,
+  column: string,
+  value: string,
+): Promise<Row[]> {
+  const { data, error } = await getClient()
+    .from(entity)
+    .select('data')
+    .eq(column, value)
+    .order('created_at', { ascending: true });
+  if (error) throw new UpstreamError(error.message);
+  return (data ?? []).map((row) => row.data as Row);
+}
+
 export async function getEntity(
   entity: EntityName,
   id: string,
@@ -141,8 +201,33 @@ export async function getEntity(
 }
 
 export async function saveEntity(entity: EntityName, payload: Row): Promise<void> {
+  assertWritable(entity, payload);
   const { error } = await getClient().from(entity).upsert(toRow(entity, payload));
   if (error) throw new UpstreamError(error.message);
+}
+
+/**
+ * Compare-and-set write for an EXISTING record: writes only if the stored record's
+ * `updatedAt` still equals `expectedUpdatedAt` (nobody else wrote it meanwhile). Returns
+ * false, writing nothing, if it changed or is gone. Used for stage 2 runs so two writers
+ * can never silently overwrite each other's log (phase 11 review).
+ */
+export async function saveEntityIfUnchanged(
+  entity: EntityName,
+  payload: Row,
+  expectedUpdatedAt: string,
+): Promise<boolean> {
+  assertWritable(entity, payload);
+  const row = toRow(entity, payload);
+  delete row.created_at; // never rewritten on update
+  const { data, error } = await getClient()
+    .from(entity)
+    .update(row)
+    .eq('id', payload.id as string)
+    .eq('data->>updatedAt', expectedUpdatedAt)
+    .select('id');
+  if (error) throw new UpstreamError(error.message);
+  return (data ?? []).length === 1;
 }
 
 const BULK_CHUNK = 200;
@@ -151,6 +236,7 @@ export async function saveEntities(
   entity: EntityName,
   payloads: Row[],
 ): Promise<void> {
+  payloads.forEach((p) => assertWritable(entity, p));
   for (let i = 0; i < payloads.length; i += BULK_CHUNK) {
     const chunk = payloads.slice(i, i + BULK_CHUNK).map((p) => toRow(entity, p));
     const { error } = await getClient().from(entity).upsert(chunk);
@@ -274,4 +360,70 @@ export async function deleteGoogleRefreshToken(userId: string): Promise<void> {
     .delete()
     .eq('user_id', userId);
   if (error) throw new UpstreamError(error.message);
+}
+
+// --- Stage 2: one-step-at-a-time lock (RECON-STAGE2 R1) -------------------------------
+// Not an EntityStore entity: onboarding_step_locks has no `data` blob. Acquire = delete an
+// expired row, then a plain INSERT — a held lock makes the insert fail with 23505 (proved
+// by a 20-way race on the local stack in phase 9). Never use saveEntity here: an upsert
+// would let every caller "win". Times use this server's clock (one droplet process).
+
+const LOCKS = 'onboarding_step_locks';
+
+/** A random holder token if the lock was acquired, or null if someone else holds it. */
+export async function tryAcquireStepLock(
+  onboardingId: string,
+  stepId: string,
+  actor: string,
+  ttlMs: number,
+): Promise<string | null> {
+  const client = getClient();
+  const now = new Date();
+  const expired = await client.from(LOCKS).delete().eq('onboarding_id', onboardingId).lt('expires_at', now.toISOString());
+  if (expired.error) throw new UpstreamError(expired.error.message);
+  const holder = crypto.randomUUID();
+  const { error } = await client.from(LOCKS).insert({
+    onboarding_id: onboardingId,
+    holder,
+    step_id: stepId,
+    acquired_by: actor,
+    acquired_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + ttlMs).toISOString(),
+  });
+  if (error) {
+    if (error.code === '23505') return null; // held by someone else
+    throw new UpstreamError(error.message);
+  }
+  return holder;
+}
+
+/** Release — only by the holder's token, so a stale holder can never free a newer lock. */
+export async function releaseStepLock(onboardingId: string, holder: string): Promise<void> {
+  const { error } = await getClient().from(LOCKS).delete().eq('onboarding_id', onboardingId).eq('holder', holder);
+  if (error) throw new UpstreamError(error.message);
+}
+
+/** Fence: is this holder's lock still live? Checked before persisting a step's result. */
+export async function stepLockHeldBy(onboardingId: string, holder: string): Promise<boolean> {
+  const { data, error } = await getClient()
+    .from(LOCKS)
+    .select('holder')
+    .eq('onboarding_id', onboardingId)
+    .eq('holder', holder)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw new UpstreamError(error.message);
+  return data !== null;
+}
+
+/** Is any live lock held for this onboarding (a step is executing)? */
+export async function stepLockBusy(onboardingId: string): Promise<boolean> {
+  const { data, error } = await getClient()
+    .from(LOCKS)
+    .select('onboarding_id')
+    .eq('onboarding_id', onboardingId)
+    .gt('expires_at', new Date().toISOString())
+    .maybeSingle();
+  if (error) throw new UpstreamError(error.message);
+  return data !== null;
 }

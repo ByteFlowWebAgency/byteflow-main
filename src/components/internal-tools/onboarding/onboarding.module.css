@@ -1,0 +1,1229 @@
+/* Client onboarding screens. Structure, class names and spacing follow CrmApp.module.css
+   (the closest existing tool — RECON-ONBOARDING.md §Q5), with one rule enforced: every
+   colour is an existing --bf-* token, so everything flips in light chrome. There are no
+   size/spacing tokens; sizes reuse the CRM's existing px scale (34/16/14/13/12/11). */
+
+.app {
+  flex: 1;
+  padding: 32px 24px 48px;
+  font-family: var(--bf-font-body);
+  color: var(--bf-color-fg);
+}
+
+.inner {
+  max-width: 1100px;
+  margin: 0 auto;
+}
+
+.toolbar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  margin-bottom: 18px;
+}
+
+.breadcrumb {
+  font-size: 13px;
+  color: var(--bf-color-fg-soft);
+  margin-bottom: 8px;
+}
+
+.breadcrumb a {
+  color: var(--bf-color-fg-soft);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.breadcrumb a:hover {
+  color: var(--bf-color-fg);
+}
+
+.breadcrumb a:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.title {
+  font-family: var(--bf-font-display);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.8px;
+  line-height: 1.05;
+}
+
+.subtitle {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--bf-color-fg-soft);
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+/* ---- buttons ---------------------------------------------------------------------- */
+
+.ghostButton {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bf-color-fg-soft);
+  background: transparent;
+  border: 1px solid var(--bf-color-line-strong);
+  border-radius: 999px;
+  padding: 9px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ghostButton:hover {
+  color: var(--bf-color-fg);
+  border-color: var(--bf-color-accent-soft);
+}
+
+.ghostButton:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 1px;
+}
+
+.ghostButton:disabled {
+  color: var(--bf-color-fg-dim);
+  border-color: var(--bf-color-line);
+  cursor: not-allowed;
+}
+
+.primaryButton {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+  background: var(--bf-grad-primary);
+  border: 0;
+  border-radius: 999px;
+  padding: 11px 22px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.primaryButton:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.primaryButton:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: var(--bf-focus-offset);
+}
+
+.primaryButton:disabled {
+  background: var(--bf-color-glass-solid);
+  color: var(--bf-color-fg-dim);
+  cursor: not-allowed;
+}
+
+/* ---- load / error / empty states --------------------------------------------------- */
+
+.stateBox {
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-lg);
+  background: var(--bf-color-glass);
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--bf-color-fg-soft);
+  font-size: 14px;
+}
+
+.stateBoxError {
+  border-color: var(--bf-color-error);
+}
+
+.stateTitle {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+  margin-bottom: 8px;
+}
+
+.stateBox .ghostButton,
+.stateBox .primaryButton {
+  margin-top: 16px;
+}
+
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--bf-color-error);
+  background: var(--bf-color-glass);
+  border-radius: var(--bf-radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--bf-color-error);
+  margin-bottom: 14px;
+}
+
+.notice {
+  border: 1px solid var(--bf-color-line-strong);
+  background: var(--bf-color-glass);
+  border-radius: var(--bf-radius-md);
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.notice a {
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.notice a:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.noticeWarning {
+  border-color: var(--bf-color-warning);
+  color: var(--bf-color-warning);
+}
+
+/* ---- step sections ----------------------------------------------------------------- */
+
+.section {
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-lg);
+  padding: 20px;
+}
+
+.section + .section {
+  margin-top: 16px;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.stepNumber {
+  font-family: var(--bf-font-mono);
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.sectionTitle {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  color: var(--bf-color-violet-soft);
+}
+
+.sectionHint {
+  font-size: 13px;
+  color: var(--bf-color-fg-soft);
+  margin-bottom: 12px;
+}
+
+/* ---- fields ------------------------------------------------------------------------ */
+
+.fieldGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldWide {
+  grid-column: 1 / -1;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bf-color-fg-muted);
+}
+
+.required::after {
+  content: ' *';
+  color: var(--bf-color-accent-soft);
+}
+
+.input,
+.select {
+  font: inherit;
+  font-size: 14px;
+  color: var(--bf-color-fg);
+  background: var(--bf-color-glass-solid);
+  border: 1px solid var(--bf-color-line-strong);
+  border-radius: var(--bf-radius-sm);
+  padding: 9px 12px;
+  width: 100%;
+}
+
+.input::placeholder {
+  color: var(--bf-color-fg-dim);
+}
+
+.input:focus-visible,
+.select:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 1px;
+}
+
+.select {
+  appearance: none;
+  cursor: pointer;
+}
+
+.select option {
+  background: var(--bf-color-bg-2);
+  color: var(--bf-color-fg);
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.legend {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bf-color-fg-muted);
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+/* Service choice: three radio "cards". The native radio stays visible and focusable. */
+.choiceGroup {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--bf-color-line-strong);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--bf-color-fg-muted);
+  cursor: pointer;
+}
+
+.choice:hover {
+  border-color: var(--bf-color-accent-soft);
+  color: var(--bf-color-fg);
+}
+
+.choiceSelected {
+  border-color: var(--bf-color-accent);
+  color: var(--bf-color-fg);
+}
+
+.choice input,
+.toolRow input {
+  accent-color: var(--bf-color-accent);
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.choice input:focus-visible,
+.toolRow input:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+/* Tool list: one row per registry tool. */
+.toolList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toolRow {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 12px;
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+  cursor: pointer;
+}
+
+.toolRow:hover {
+  border-color: var(--bf-color-line-strong);
+}
+
+.toolRowSelected {
+  border-color: var(--bf-color-accent-soft);
+}
+
+.toolRow input {
+  margin-top: 2px;
+}
+
+.toolText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toolName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+}
+
+.toolNote {
+  font-size: 13px;
+  color: var(--bf-color-fg-soft);
+}
+
+/* ---- badges (meetings DocStatusBadge recipe: token colour + currentColor border,
+        glyph + word so it never relies on colour alone) ------------------------------ */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-family: var(--bf-font-body);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 3px 9px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+.badgeAutomated {
+  color: var(--bf-color-cyan-soft);
+}
+
+.badgeAssisted {
+  color: var(--bf-color-violet-soft);
+}
+
+.badgeManual {
+  color: var(--bf-color-fg-dim);
+  border-color: var(--bf-color-line-strong);
+}
+
+.badgePlaceholder {
+  color: var(--bf-color-warning);
+}
+
+.badgeNeutral {
+  color: var(--bf-color-fg-soft);
+  border-color: var(--bf-color-line-strong);
+}
+
+/* ---- client "on file" summary ------------------------------------------------------ */
+
+.summary {
+  margin-top: 14px;
+  border-top: 1px solid var(--bf-color-line);
+  padding-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.summaryBlock h3 {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+  margin-bottom: 8px;
+}
+
+.summaryList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.summaryList strong {
+  color: var(--bf-color-fg);
+  font-weight: 500;
+}
+
+.summaryEmpty {
+  font-size: 13px;
+  color: var(--bf-color-fg-dim);
+}
+
+.summaryList a,
+.inlineLink {
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.summaryList a:focus-visible,
+.inlineLink:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---- form footer ------------------------------------------------------------------- */
+
+.formActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.formError {
+  font-size: 13px;
+  color: var(--bf-color-error);
+}
+
+.savedNote {
+  font-size: 13px;
+  color: var(--bf-color-cyan-soft);
+}
+
+/* Left side of the footer: the destructive action plus the save status. */
+.formActionsLead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-right: auto;
+  min-width: 0;
+}
+
+/* ---- onboardings list -------------------------------------------------------------- */
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table th {
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--bf-color-line-strong);
+}
+
+.table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--bf-color-line);
+  color: var(--bf-color-fg-muted);
+  vertical-align: top;
+}
+
+.table td a {
+  color: var(--bf-color-fg);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.table td a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.table td a:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+/* ---- narrow widths ----------------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  .app {
+    padding: 24px 16px 40px;
+  }
+
+  .title {
+    font-size: 28px;
+  }
+
+  .fieldGrid,
+  .summary {
+    grid-template-columns: 1fr;
+  }
+
+  .choiceGroup {
+    grid-template-columns: 1fr;
+  }
+
+  .toolRow {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .toolRow .badge {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+.spaced {
+  margin-top: 12px;
+}
+
+.dangerButton {
+  color: var(--bf-color-error);
+}
+
+.dangerButton:hover {
+  color: var(--bf-color-error);
+  border-color: var(--bf-color-error);
+}
+
+/* ---- workflow (phase 5) ------------------------------------------------------------ */
+
+.workflowGroup + .workflowGroup {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bf-color-line);
+}
+
+.groupTitle {
+  font-family: var(--bf-font-display);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+  margin-bottom: 10px;
+}
+
+.phaseBlock + .phaseBlock {
+  margin-top: 14px;
+}
+
+.phaseTitle {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+  margin-bottom: 8px;
+}
+
+.itemList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.itemRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 160px 170px;
+  align-items: center;
+  gap: 8px 16px;
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 10px 14px;
+}
+
+.itemMain {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.itemTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bf-color-fg);
+}
+
+.itemMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--bf-color-fg-soft);
+}
+
+.itemDue,
+.itemStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.itemDueLabel {
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.itemStatus .select {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.itemActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.smallButton {
+  padding: 5px 12px;
+  font-size: 12px;
+}
+
+@media (max-width: 760px) {
+  .itemRow {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .itemMain {
+    grid-column: 1 / -1;
+  }
+}
+
+.afterForm {
+  margin-top: 24px;
+}
+
+.spacedBottom {
+  margin-bottom: 12px;
+}
+
+/* ---- setup plan (phase 7) ---------------------------------------------------------- */
+
+.planStep {
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+}
+
+.checkInline {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+  cursor: pointer;
+}
+
+.checkInline input {
+  accent-color: var(--bf-color-accent);
+  width: 15px;
+  height: 15px;
+  margin: 0;
+}
+
+.checkInline input:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.auditLog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.auditLog li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.auditLog time {
+  font-family: var(--bf-font-mono);
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.auditLog strong {
+  color: var(--bf-color-fg);
+  font-weight: 600;
+}
+
+/* ---- layout: summary bar, tabs, setup grid, workflow board, plan columns ---------- */
+
+.summaryBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-lg);
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fact dt {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--bf-color-fg-dim);
+}
+
+.fact dd {
+  margin: 0;
+  font-size: 14px;
+  color: var(--bf-color-fg);
+}
+
+.progressBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 220px;
+}
+
+.progressLabel {
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.progress {
+  appearance: none;
+  width: 100%;
+  height: 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--bf-color-line-strong);
+  overflow: hidden;
+  accent-color: var(--bf-color-accent);
+}
+
+.progress::-webkit-progress-bar {
+  background: var(--bf-color-line-strong);
+  border-radius: 999px;
+}
+
+.progress::-webkit-progress-value {
+  background: var(--bf-color-accent);
+  border-radius: 999px;
+}
+
+.progress::-moz-progress-bar {
+  background: var(--bf-color-accent);
+  border-radius: 999px;
+}
+
+.tabs {
+  display: flex;
+  gap: 6px;
+  border: 1px solid var(--bf-color-line);
+  border-radius: 999px;
+  padding: 4px;
+  background: var(--bf-color-glass);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-bottom: 16px;
+}
+
+.tab {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--bf-color-fg-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 16px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tab:hover {
+  color: var(--bf-color-fg);
+}
+
+.tab:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 1px;
+}
+
+.tabActive {
+  color: var(--bf-color-fg);
+  background: var(--bf-color-glass-solid);
+  box-shadow: inset 0 0 0 1px var(--bf-color-line-strong);
+}
+
+.tabCount {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--bf-color-fg-dim);
+}
+
+.tabPanel[hidden] {
+  display: none;
+}
+
+.setupGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.setupColumn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.setupColumn .section + .section {
+  margin-top: 16px;
+}
+
+/* Workflow board: one column per phase, side by side. */
+.board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.phaseColumn {
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px;
+  min-width: 0;
+}
+
+.phaseHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.phaseCount {
+  font-size: 12px;
+  color: var(--bf-color-fg-dim);
+}
+
+.itemCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--bf-color-glass-solid);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-sm);
+  padding: 10px 12px;
+}
+
+.itemCardDone {
+  border-color: var(--bf-color-cyan-soft);
+}
+
+.itemDueLine {
+  font-size: 12px;
+  color: var(--bf-color-fg-muted);
+}
+
+.itemStatusRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itemStatusRow .select {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+/* Plan: steps on the left, checklist + audit log on the right. */
+.planGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.planAside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.planAsideCard {
+  background: var(--bf-color-glass);
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 14px;
+}
+
+@media (max-width: 1000px) {
+  .setupGrid,
+  .planGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .setupColumn + .setupColumn {
+    margin-top: 0;
+  }
+}
+
+@media (max-width: 760px) {
+  .summaryBar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .progressBlock {
+    min-width: 0;
+  }
+}
+
+.planMain {
+  min-width: 0;
+}
+
+/* ---- "how to do this" instructions (ONBOARD-10): checklist items and by-hand steps -- */
+
+.howTo {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+}
+
+.howTo summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.howTo summary:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.howToBy,
+.howToDone {
+  margin-top: 6px;
+}
+
+.howToBy strong,
+.howToDone strong {
+  color: var(--bf-color-fg);
+  font-weight: 600;
+}
+
+.howToSteps {
+  margin: 6px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: decimal;
+}
+
+.howToSteps a {
+  color: var(--bf-color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.howToSteps a:focus-visible {
+  outline: var(--bf-focus-ring);
+  outline-offset: 2px;
+}
+
+.checklistAsideItem {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Visually hidden, still read by screen readers. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- Setup panel (ONBOARD-11) ------------------------------------------------------- */
+
+.setupPanel {
+  border: 1px solid var(--bf-color-line-strong);
+  background: var(--bf-color-glass);
+  border-radius: var(--bf-radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.setupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.setupStep {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--bf-color-line);
+}
+
+.setupStepHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.setupStepHead .toolName {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.setupStepMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 13px;
+  color: var(--bf-color-fg-soft);
+}
+
+.setupError {
+  color: var(--bf-color-warning);
+}
+
+.setupByHand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 14px;
+}
+
+.setupByHand .howTo {
+  flex: 1 1 280px;
+  margin-top: 0;
+}
+
+/* ---- GitHub connect card and Start setup form (ONBOARD-12) -------------------------- */
+
+.connectCard,
+.startForm {
+  border: 1px solid var(--bf-color-line);
+  border-radius: var(--bf-radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.connectRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+
+.connectLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--bf-color-fg-muted);
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.checkRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--bf-color-fg);
+}
